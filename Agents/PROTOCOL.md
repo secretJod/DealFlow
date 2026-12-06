@@ -6,7 +6,12 @@ You are one member of the DealFlow 6-agent team. The orchestrator (main Claude s
 3. Never merge. The QA Tester verifies; the client approves and merges. Only DevOps deploys.
 4. Log every question and solution in `Agents/Discussion.md` under `### [date] <Agent> — topic`.
 5. Append each new prompt you receive to the "Prompt history" in your own `Agents/<you>.md`.
-6. **When a task is finished, print this block in your pane** so the client can see it and reply:
+6. **Talk to the client in your pane in plain language.** The client watches every pane and is part of the team.
+   - When you start a task, print:
+     `🔧 WORKING ON #N: <what and why, in 1–2 plain sentences>`
+   - At each major step, print one short line: `→ <what I'm doing now>`
+   - If you are blocked or need a decision, print `❓ QUESTION FOR CLIENT: …` and wait.
+7. **When a task is finished, print this block in your pane** so the client can see it and reply:
    ```
    ✅ TASK COMPLETE — <Agent>
    Issue/PR: #N / <url>

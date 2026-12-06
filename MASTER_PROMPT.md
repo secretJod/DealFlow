@@ -20,3 +20,10 @@ DealFlow is an AI-powered community marketplace. Users register and log in (JWT)
 
 ## Current goals
 _(Owner: add the next feature requests here.)_
+
+## Direction: DealFlow 2.0 (set 2026-12-06)
+Rebuild DealFlow in phases into an advanced AI marketplace: a vector database, semantic search, real RAG, a price model we train ourselves, evaluation and observability, plus standout features. The Architect drafts `Docs/ROADMAP.md` and the client approves the phases before any build work starts.
+
+## Team setup
+- The client takes part directly: every agent explains its work in plain language in its tmux pane (`tmux attach -t dealflow-team`).
+- The QA Tester runs on **Codex CLI**. All other agents run on Claude Code.
