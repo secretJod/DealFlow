@@ -1,5 +1,5 @@
 import { useState } from "react";
-import axios from "axios";
+import api from "./api/client";
 import { useNavigate } from "react-router-dom";
 
 function Register() {
@@ -10,7 +10,7 @@ function Register() {
   const handleRegister = async (e) => {
     e.preventDefault();
     try {
-      await axios.post("http://127.0.0.1:8000/api/register/", {
+      await api.post("/api/register/", {
         username,
         password,
       });

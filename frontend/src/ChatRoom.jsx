@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import axios from "axios";
+import api from "./api/client";
 
 function ChatRoom() {
   const [messages, setMessages] = useState([
@@ -35,7 +35,7 @@ function ChatRoom() {
     setLoading(true);
 
     try {
-      const response = await axios.post("http://127.0.0.1:8000/api/ai/chat/", {
+      const response = await api.post("/api/ai/chat/", {
         message: userMessage,
       });
 
