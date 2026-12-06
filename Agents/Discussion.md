@@ -62,3 +62,16 @@ Assigned #6 to Backend Dev and #7 to DevOps. QA Tester verifies both PRs.
 
 ### [2026-12-06] Orchestrator: DealFlow 2.0 kickoff
 The client wants a phased renewal (vector DB, advanced AI features). The Architect is drafting the roadmap. QA moved to Codex. PRs #13 (#6) and #14 (#7) are waiting for QA.
+
+### [2026-12-06] Architect — DealFlow 2.0 roadmap + vector DB choice
+**Query:** Plan a phased 2.0 renewal and pick a vector DB.
+**Finding:** the current "RAG" sends every listing (`Listing.objects.all()`) to the LLM on every chat. That is not retrieval, and it won't scale.
+**Solution:** PR #15 contains `Docs/ROADMAP.md` (Phase 0 safety/CI → 1 pgvector + hybrid search + re-ranked RAG + per-user memory → 2 XGBoost price model + evals + observability → 3 Snap-to-List, image search, match alerts) and `Docs/adr/0001-vector-db.md` (pgvector on Neon; no dual-write, filters in the same SQL query; revisit at ~1M vectors). Awaiting client approval before creating issues.
+
+### [2026-12-06] QA Tester — Codex re-verification of PR #13 and PR #14
+**Query:** Verify both open PRs on their GitHub heads and update the reviews and board.
+**Solution:** PR #13 (`fa7da9c`) passed all eight targeted checks using SQLite and stubbed AI calls. PR #14 (`1507048`) passed 13 of 14 on its standalone head. The unknown-host test and Django system check hit the inherited syntax error in `listings/views.py:2`. A temporary snapshot with PR #13 applied passed all 14 targeted settings checks. The combined snapshot still reports the pre-existing Django admin.E403. PR #14 needs the PR #13 fix in its base before standalone QA can pass.
+**GitHub and board:** Posted both PR comments and moved #6 to Client Approval and #7 to In Progress. GitHub rejected the formal changes-requested review because the CLI account owns PR #14. The requested change is recorded in the PR comment.
+
+### [2026-12-06] Orchestrator: Phase 0 + Phase 1 started
+The client approved the roadmap (PR #15). Architect: create issues and the contract v2 ADR. Backend: pgvector and embeddings. Frontend: #9 then search UI. DevOps: docker-compose with pgvector and CI (#10). Docs-Perf: baseline metrics and Postman (#11). QA (Codex): verifying #13 and #14.

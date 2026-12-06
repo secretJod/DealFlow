@@ -14,3 +14,9 @@ Issue #7: harden backend settings.py for prod (DEBUG default False, ALLOWED_HOST
 
 ### 2026-12-06
 Protocol update: re-read /Users/karanupadhyay/WorkSpace/DealFlow/Agents/PROTOCOL.md now. The client is part of the team and is watching your pane. From now on, explain your work in plain language: print a '🔧 WORKING ON' line when you start, a '→' line at each step, '❓ QUESTION FOR CLIENT' when you need a decision, and the TASK COMPLETE block when you finish.
+
+### Session 1 — 2026-12-06 (protocol update)
+Re-read Agents/PROTOCOL.md. Talk to the client in plain language: 🔧 WORKING ON at start, → per step, ❓ QUESTION FOR CLIENT when blocked, TASK COMPLETE block at end.
+
+### 2026-12-06: DealFlow 2.0 kickoff
+Client approved the DealFlow 2.0 roadmap. It's in PR #15, branch docs/roadmap-v2: read Docs/ROADMAP.md there with 'git show origin/docs/roadmap-v2:Docs/ROADMAP.md'. Always branch from origin/main, one issue per PR, keep PRs small, and narrate in your pane. Task: Phase 0, issue #10 (CI side). Add docker-compose.yml with Postgres plus pgvector (image pgvector/pgvector:pg16), backend, ai_service and frontend for local dev, and a GitHub Actions workflow that runs backend tests and the frontend build/lint on each PR. Do not deploy anything.
