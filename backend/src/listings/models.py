@@ -14,3 +14,39 @@ class Listing(models.Model):
 
     def __str__(self):
         return self.title
+
+# --- Vector embeddings (issue #16, ADR 0001: pgvector on Postgres) ---
+from pgvector.django import HnswIndex, VectorField  # noqa: E402
+
+EMBEDDING_DIMENSIONS = 384  # BAAI/bge-small-en-v1.5
+
+
+class ListingEmbedding(models.Model):
+    """One embedding vector per (listing, kind). Kept next to the listing so
+    vector search can use the same SQL query as price/category filters."""
+
+    class Kind(models.TextChoices):
+        TEXT = "text", "Text (title + description + category + location)"
+
+    listing = models.ForeignKey(Listing, on_delete=models.CASCADE, related_name="embeddings")
+    kind = models.CharField(max_length=16, choices=Kind.choices, default=Kind.TEXT)
+    model = models.CharField(max_length=100, help_text="Embedding model id, e.g. BAAI/bge-small-en-v1.5")
+    embedding = VectorField(dimensions=EMBEDDING_DIMENSIONS)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["listing", "kind"], name="uniq_listing_embedding_kind"),
+        ]
+        indexes = [
+            HnswIndex(
+                name="listing_embedding_hnsw",
+                fields=["embedding"],
+                m=16,
+                ef_construction=64,
+                opclasses=["vector_cosine_ops"],
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.kind} embedding for listing {self.listing_id} ({self.model})"
