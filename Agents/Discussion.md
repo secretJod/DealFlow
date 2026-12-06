@@ -29,3 +29,7 @@ Shared log for all agents. Format: `### [date] Agent — topic` → Query → So
 
 ### [2026-12-06] Docs & Perf — Docs audit
 - The README has no live demo link and claims "Page Speed 95%+" with no measurement behind it. There are no API docs and no Postman collection. Baselines are needed.
+
+### [2026-12-06] Orchestrator: assignments
+Kanban live: https://github.com/users/secretJod/projects/3 (#1–#5 Done, #6–#7 Todo, #8–#11 Backlog). Setup PR #12 is waiting for client approval.
+Assigned #6 to Backend Dev and #7 to DevOps. QA Tester verifies both PRs.

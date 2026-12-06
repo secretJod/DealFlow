@@ -13,8 +13,9 @@ if ! tmux has-session -t $S 2>/dev/null; then
   for i in 1 2 3 4 5; do tmux split-window -t $S:team -c "$ROOT"; tmux select-layout -t $S:team tiled >/dev/null; done
   tmux set -t $S pane-border-status top
   tmux set -t $S pane-border-format ' #{pane_title} '
+  PANES=($(tmux list-panes -t $S:team -F '#{pane_id}'))   # pane ids work whatever your base-index is
   for i in "${!AGENTS[@]}"; do
-    a=${AGENTS[$i]}; name=${a#*-}; p="$S:team.$i"; W="$ROOT/.worktrees/$a"
+    a=${AGENTS[$i]}; name=${a#*-}; p="${PANES[$i]}"; W="$ROOT/.worktrees/$a"
     [ -d "$W" ] || git -C "$ROOT" worktree add -q --detach "$W" origin/main
     tmux select-pane -t "$p" -T "$name"
     tmux send-keys -t "$p" "cd '$W' && claude -n '$name' --add-dir '$ROOT' --append-system-prompt \"\$(cat '$ROOT/Agents/PROTOCOL.md' '$ROOT/Agents/$a.md')\" 'You are the $name agent. Read $ROOT/Agents/Discussion.md and $ROOT/MASTER_PROMPT.md, then wait for your task.'" Enter
