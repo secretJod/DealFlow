@@ -17,3 +17,4 @@ media/
 .tools/
 .gh-config/
 
+.worktrees/
