@@ -1,5 +1,5 @@
 import requests
-import
+import os
 import traceback
 from django.db import IntegrityError
 from django.contrib.auth.models import User
@@ -36,7 +36,10 @@ class AIChatView(APIView):
         flask_url = os.getenv("FLASK_AI_URL", "http://127.0.0.1:5001/chat")
         payload = {
             "message": user_message,
-            "inventory": inventory_text
+            "inventory": inventory_text,
+            # Scope AI chat memory per user (issue #6). Authenticated users are
+            # keyed on their JWT user id; anonymous users get no shared memory.
+            "session_id": f"user:{request.user.id}" if request.user.is_authenticated else None,
         }
 
         try:
