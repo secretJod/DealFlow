@@ -1,20 +1,37 @@
 import { useEffect, useState } from "react";
-import api, { mediaUrl } from "./api/client";
+import { mediaUrl } from "./api/client";
+import { searchListings } from "./api/search";
+import SearchBar from "./SearchBar";
 
 function Home() {
   const [listings, setListings] = useState([]);
+  const [filters, setFilters] = useState({ q: "", category: "", max_price: "" });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
+  // Debounced search: re-query 300ms after the user stops typing; cancel stale requests.
   useEffect(() => {
-    const fetchListings = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      setError("");
       try {
-        const res = await api.get("/api/listings/");
-        setListings(res.data);
+        setListings(await searchListings(filters, { signal: controller.signal }));
       } catch (err) {
-        console.error("Error fetching listings:", err);
+        if (err.name === "CanceledError") return;
+        console.error("Error searching listings:", err);
+        setError("Couldn't load listings. Please try again.");
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
     };
-    fetchListings();
-  }, []);
+  }, [filters]);
+
+  const isFiltered = filters.q || filters.category || filters.max_price;
 
   // The "Buy" Function
   const handleBuy = (item) => {
@@ -28,8 +45,15 @@ function Home() {
   return (
     <div className="p-6 max-w-6xl mx-auto">
       <h1 className="text-3xl font-bold mb-6 text-teal-900">
-        Fresh Recommendations
+        {isFiltered ? "Search Results" : "Fresh Recommendations"}
       </h1>
+
+      <SearchBar filters={filters} onChange={setFilters} />
+
+      {error && <p className="text-red-600 mb-4">{error}</p>}
+      {!loading && !error && listings.length === 0 && (
+        <p className="text-gray-500 mb-4">No listings match your search.</p>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {listings.map((item) => (
