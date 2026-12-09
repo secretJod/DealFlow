@@ -45,12 +45,15 @@ function ChatRoom() {
           listings: response.data.listings || [],
         },
       ]);
-    } catch {
+    } catch (err) {
+      // ADR 0002 error body: { error: { code, message, request_id } }
       setMessages((prev) => [
         ...prev,
         {
           sender: "bot",
-          text: "I'm having trouble connecting to my brain. Please make sure the backend is running!",
+          text:
+            err.response?.data?.error?.message ||
+            "I'm having trouble connecting to my brain. Please make sure the backend is running!",
         },
       ]);
     } finally {
