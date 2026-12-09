@@ -13,3 +13,8 @@ dist/
 # Django
 db.sqlite3
 media/
+# repo-local gh
+.tools/
+.gh-config/
+
+.worktrees/
