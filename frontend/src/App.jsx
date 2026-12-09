@@ -1,4 +1,4 @@
-import { Routes, Route, Link, useNavigate } from "react-router-dom";
+import { Routes, Route, Link } from "react-router-dom";
 import { useState, useEffect } from "react";
 import Home from "./Home";
 import Login from "./Login";
@@ -10,15 +10,17 @@ import ChatRoom from "./ChatRoom"; // Import the new Chat Interface
 function App() {
   // Initialize token state from localStorage
   const [token, setToken] = useState(localStorage.getItem("access_token"));
-  const navigate = useNavigate();
 
-  // Sync state if localStorage changes
+  // Sync token when another tab logs in or out (same-tab updates go through setToken).
   useEffect(() => {
-    const savedToken = localStorage.getItem("access_token");
-    if (savedToken !== token) {
-      setToken(savedToken);
-    }
-  }, [token]);
+    const onStorage = (e) => {
+      if (e.key === "access_token" || e.key === null) {
+        setToken(localStorage.getItem("access_token"));
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   return (
     <div className="bg-gray-100 min-h-screen font-sans">

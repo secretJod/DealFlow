@@ -48,7 +48,7 @@ function ChatRoom() {
             "I processed that, but had no specific answer.",
         },
       ]);
-    } catch (err) {
+    } catch {
       setMessages((prev) => [
         ...prev,
         {
