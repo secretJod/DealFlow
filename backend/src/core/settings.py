@@ -57,6 +57,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'corsheaders',
     'src.listings',            # Corrected from 'src.listings' for standard structure
+    'src.conversations',       # per-user chat memory (#22)
 ]
 
 MIDDLEWARE = [
