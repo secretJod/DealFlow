@@ -9,7 +9,7 @@ DealFlow is a modern, full-stack marketplace platform featuring an intelligent A
 
 ## 🔑 Key Features
 
-* 🤖 **AI Assistant:** Powered by **Groq (Llama 3.3-70b)** for real-time interaction.
+* 🤖 **AI Assistant:** Powered by **Groq** (default model `openai/gpt-oss-120b`, configurable with `GROQ_MODEL`) for real-time interaction.
 * 🎯 **Intent Routing:** Uses **Semantic Router** to accurately distinguish between buying, selling, and support.
 * 📦 **Dynamic RAG:** AI has direct access to the **Django PostgreSQL** inventory database.
 * 🖼️ **Visual Shopping:** Automatic product image rendering directly in the chat interface.
@@ -56,6 +56,7 @@ cd ../ai_service
 uv venv
 source .venv/bin/activate
 uv sync                       # installs exactly what uv.lock pins (or: uv pip install -r requirements.txt)
+cp .env.example .env   # set GROQ_API_KEY; GROQ_MODEL defaults to openai/gpt-oss-120b
 python app.py
 
 > `ai_service/requirements.txt` is generated from `uv.lock`; don't edit it by hand. After changing
@@ -91,7 +92,7 @@ Docker Desktop's VM has no working route/DNS to PyPI (common behind VPNs, proxie
 Component,Technologies
 Frontend,"React.js, Tailwind CSS, Axios"
 Backend,"Django REST Framework, PostgreSQL, JWT"
-AI & Logic,"Flask, Groq Cloud (Llama 3), Semantic Router"
+AI & Logic,"Flask, Groq Cloud (openai/gpt-oss-120b via GROQ_MODEL), Semantic Router"
 
 📝 Usage for Portfolio Reviewers
 Buying: Ask the bot "Show me iPhones" to see live database results with images.

@@ -56,7 +56,7 @@ def get_ai_response(user_msg, intent, inventory, history):
 
     try:
         completion = get_client().chat.completions.create(
-            model="llama-3.3-70b-versatile",
+            model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
             messages=[
                 {"role": "system", "content": f"{system_msg}\n\nHistory:\n{history}"},
                 {"role": "user", "content": user_msg}

@@ -21,7 +21,7 @@ Payload: the full inventory, unpaginated (7 objects ≈ 2.4 kB). Latency and siz
 |---|---|---|---|---|
 | 1 VU | 30 (4 fixed prompts, rotating) | **PENDING** | **PENDING** | **PENDING** |
 
-⏳ **Not measured yet**: this needs a `GROQ_API_KEY` (see "Open item" at the end). The command is ready below. Expect Groq to dominate this number: the request does Django `Listing.objects.all()`, then Flask Semantic Router, then a Groq `llama-3.3-70b` completion with the **whole inventory** in the prompt.
+⏳ **Not measured yet**: this needs a `GROQ_API_KEY` (see "Open item" at the end). The command is ready below. Expect Groq to dominate this number: the request does Django `Listing.objects.all()`, then Flask Semantic Router, then a Groq completion (`GROQ_MODEL`, default `openai/gpt-oss-120b`; the original `llama-3.3-70b` was retired, #45) with the **whole inventory** in the prompt.
 
 ### Frontend: Lighthouse 12.6.1, home page `/`, production build (`vite build` + `vite preview`), median of 3 runs
 
