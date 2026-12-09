@@ -1,13 +1,19 @@
+import hmac
+import logging
 import os
+import time
+import uuid
 from flask import Flask, request, jsonify
-from flask_cors import CORS
 from dotenv import load_dotenv, find_dotenv
 from router import get_intent
+import rag
 from agents import AINotConfigured, get_ai_response, is_configured
 
 load_dotenv(find_dotenv())
 app = Flask(__name__)
-CORS(app)
+# No CORS: only Django calls this service (ADR 0002).
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("ai_service")
 
 # Check if Key is loaded on startup
 print(f"--- 🔑 AI Key Check: {'Loaded' if os.getenv('GROQ_API_KEY') else 'MISSING'} ---")
@@ -46,38 +52,83 @@ def save_turn(session_id, user_msg, response):
         while len(chat_memory) > MAX_SESSIONS:
             chat_memory.popitem(last=False)
 
-@app.route('/chat', methods=['POST'])
-def chat():
-    if not is_configured():
-        return jsonify({"reply": "AI not configured", "error": "GROQ_API_KEY is not set"}), 503
-    data = request.json
-    user_msg = data.get("message", "")
-    inventory = data.get("inventory", "No inventory available.")
-    session_id = data.get("session_id")
-    
-    # --- DB CHECK ---
-    # This prints the data Django fetched from the database
-    print(f"\n📦 DB DATA RECEIVED: {inventory[:200]}...") 
-    
-    intent = get_intent(user_msg)
-    
-    # --- INTENT CHECK ---
-    print(f"🎯 DETECTED INTENT: {intent}")
+def _internal_auth_ok():
+    """ADR 0002: shared bearer token between Django and the AI service (when set)."""
+    token = os.getenv("INTERNAL_API_TOKEN")
+    if not token:
+        return True
+    return hmac.compare_digest(request.headers.get("Authorization", ""), f"Bearer {token}")
 
-    history_str = "\n".join([f"{m['role']}: {m['content']}" for m in get_history(session_id)])
-    
+
+def _error(code, message, http, request_id):
+    return jsonify({"error": {"code": code, "message": message, "request_id": request_id}}), http
+
+
+@app.route("/v2/chat", methods=["POST"])
+def chat_v2():
+    """Contract v2 (ADR 0002). Body: {user_id, conversation_id, message, history?, request_id?}."""
+    data = request.get_json(silent=True) or {}
+    request_id = request.headers.get("X-Request-ID") or data.get("request_id") or uuid.uuid4().hex
+    if not _internal_auth_ok():
+        return _error("unauthorized", "invalid internal token", 401, request_id)
+    if not is_configured():
+        return _error("ai_unavailable", "GROQ_API_KEY is not set", 503, request_id)
+
+    user_msg = (data.get("message") or "").strip()
+    if not user_msg or len(user_msg) > 2000:
+        return _error("bad_request", "message must be 1-2000 characters", 400, request_id)
+    conversation_id = data.get("conversation_id")
+    # Django sends history once Conversation/Message exist (#22); until then fall
+    # back to the per-conversation in-process memory from #6.
+    history = data.get("history")
+    if not isinstance(history, list):
+        history = get_history(conversation_id)
+    history = history[-MAX_HISTORY_MESSAGES:]
+
+    t0 = time.perf_counter()
+    intent = get_intent(user_msg)
+    timings, top = {}, []
+    if intent == "product_search":
+        try:
+            top, timings = rag.retrieve(user_msg, filters=data.get("filters"), request_id=request_id)
+        except rag.RetrievalError as exc:
+            log.error("[%s] retrieval failed: %s", request_id, exc)
+            return _error("retrieval_failed", "search is unavailable", 502, request_id)
+
     try:
-        response = get_ai_response(user_msg, intent, inventory, history_str)
-        
-        save_turn(session_id, user_msg, response)
-        
-        return jsonify({"reply": response, "intent": intent})
-    
-    except AINotConfigured as e:
-        return jsonify({"reply": "AI not configured", "error": str(e)}), 503
-    except Exception as e:
-        print(f"❌ ERROR: {str(e)}")
-        return jsonify({"reply": "I'm having a brain freeze!", "error": str(e)}), 500
+        t_llm = time.perf_counter()
+        reply, usage = get_ai_response(user_msg, intent, rag.format_context(top), history)
+        timings["llm"] = round((time.perf_counter() - t_llm) * 1000)
+    except AINotConfigured as exc:
+        return _error("ai_unavailable", str(exc), 503, request_id)
+    except Exception as exc:
+        log.exception("[%s] LLM call failed", request_id)
+        return _error("ai_unavailable", f"LLM error: {type(exc).__name__}", 503, request_id)
+
+    shown_ids = [it["id"] for it in top]
+    reply = rag.strip_invalid_citations(reply, shown_ids)
+    cited = rag.extract_citations(reply, shown_ids)
+    save_turn(conversation_id, user_msg, reply)
+    timings["total"] = round((time.perf_counter() - t0) * 1000)
+    usage["latency_ms"] = timings
+    log.info("[%s] intent=%s candidates=%s top=%s cited=%s usage=%s", request_id, intent,
+             timings.get("candidates"), shown_ids, cited, usage)
+    return jsonify({
+        "request_id": request_id,
+        "conversation_id": conversation_id,
+        "intent": intent,
+        "reply": reply,
+        "cited_listing_ids": cited,
+        "retrieved_listing_ids": shown_ids,
+        "usage": usage,
+    })
+
+
+# Load the cross-encoder in the background at boot so the first chat doesn't
+# pay the model load/download (~90 s cold). Disable with RAG_WARMUP=false.
+if os.getenv("RAG_WARMUP", "true").strip().lower() in ("1", "true", "yes", "on"):
+    import threading
+    threading.Thread(target=rag.reranker._load, name="rerank-warmup", daemon=True).start()
 
 if __name__ == "__main__":
     # Using 0.0.0.0 makes it listen on all local addresses
