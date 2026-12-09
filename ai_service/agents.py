@@ -3,6 +3,13 @@ from groq import Groq
 
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 
+# Groq retired llama-3.3-70b-versatile (#45). Override with the GROQ_MODEL env var.
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+
+
+def groq_model():
+    return os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL
+
 def get_ai_response(user_msg, intent, inventory, history):
     # --- 1. PRODUCT SEARCH (With Buying Logic) ---
     if intent == "product_search":
@@ -38,7 +45,7 @@ def get_ai_response(user_msg, intent, inventory, history):
 
     try:
         completion = client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
+            model=groq_model(),
             messages=[
                 {"role": "system", "content": f"{system_msg}\n\nHistory:\n{history}"},
                 {"role": "user", "content": user_msg}

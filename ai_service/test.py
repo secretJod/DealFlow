@@ -15,7 +15,7 @@ else:
     try:
         client = Groq(api_key=key)
         completion = client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
+            model=os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b",
             messages=[{"role": "user", "content": "Say 'AI is online'"}],
         )
         print(f"🤖 AI Response: {completion.choices[0].message.content}")

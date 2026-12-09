@@ -113,7 +113,7 @@ Public (no auth).
 | 200 | `{"reply": "<markdown text>", "intent": "product_search" \| "selling_help" \| "policy_search" \| null}` |
 | 500 | `{"reply": "The AI is currently resting. Please ensure the AI service is running on port 5001."}`, returned for **any** failure: Flask down, Groq error, or a timeout over 10 s |
 
-How it works today: Django loads **every** listing, formats it as one text line (id, title, price, description, location, image URL), and POSTs `{message, inventory}` to Flask. Flask classifies the intent with Semantic Router, calls Groq `llama-3.3-70b-versatile`, and returns the reply. For a product the user wants to buy, the reply ends with `PRODUCT_ID: <id>`, which the frontend turns into a Buy button.
+How it works today: Django loads **every** listing, formats it as one text line (id, title, price, description, location, image URL), and POSTs `{message, inventory}` to Flask. Flask classifies the intent with Semantic Router, calls Groq (model from `GROQ_MODEL`, default `openai/gpt-oss-120b`; `llama-3.3-70b-versatile` was retired by Groq, see #45), and returns the reply. For a product the user wants to buy, the reply ends with `PRODUCT_ID: <id>`, which the frontend turns into a Buy button.
 
 ### Internal: Flask `POST :5001/chat`
 ```json
