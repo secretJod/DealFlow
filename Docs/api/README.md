@@ -25,6 +25,7 @@
 | GET | `/api/listings/` | none | List all listings |
 | POST | `/api/listings/` | JWT | Create a listing (the owner is the caller) |
 | GET | `/api/listings/{id}/` | none | Get one listing |
+| GET | `/api/profile/` | JWT | The caller's own listings (#8) |
 | PUT / PATCH | `/api/listings/{id}/` | JWT ⚠️ | Update a listing (see known issues) |
 | DELETE | `/api/listings/{id}/` | JWT ⚠️ | Delete a listing (see known issues) |
 | POST | `/api/ai/chat/` | none | Chat with the AI assistant |
@@ -129,7 +130,7 @@ How it works today: Django loads **every** listing, formats it as one text line 
 |---|---|---|
 | 1 | **No ownership check** on `PUT/PATCH/DELETE /api/listings/{id}/`. Any logged-in user can edit or delete anyone's listing (verified: user B changed user A's price and got 200). | Security, high |
 | 2 | `main` does not boot: `backend/src/listings/views.py` line 2 is a bare `import` (it should be `import os`, a regression from `6233020`), and `settings.py` has no `TEMPLATES` (`admin.E403`). | Every endpoint is down |
-| 3 | `UserProfileView` (my listings) exists, but no URL routes to it, so `/api/profile/` returns 404. | Missing feature |
+| 3 | ~~`UserProfileView` (my listings) exists, but no URL routes to it, so `/api/profile/` returns 404.~~ **Fixed in #8**: `GET /api/profile/` (JWT) returns the caller's listings. | Missing feature |
 | 4 | `/api/ai/chat/` has no auth and sends the full inventory on every call. Flask chat memory is global and shared by all users. | Privacy, cost, latency (roadmap Phase 0/1) |
 | 5 | `GET /api/listings/` is unpaginated. | Payload grows with inventory |
 | 6 | `backend/pyproject.toml` is missing dependencies that `requirements.txt` has (e.g. `dj-database-url`), so `uv sync` alone cannot run the app. | Dev setup |
