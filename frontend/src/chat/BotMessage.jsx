@@ -1,25 +1,12 @@
 import { parseCitations } from "./citations";
 import ListingCard from "./ListingCard";
 
-// Legacy v1 replies embed a raw image URL; removed once /chat v1 is gone (#20).
-const IMAGE_URL = /(https?:\/\/[^\s]+?\.(?:png|jpe?g|gif|webp))/i;
-
 function BotMessage({ text, listings = [], onOpenListing }) {
-  const legacyImage = listings.length === 0 ? text.match(IMAGE_URL)?.[0] : null;
-  const body = legacyImage ? text.replace(legacyImage, "").trim() : text;
-  const { segments, cited } = parseCitations(body, listings);
+  const { segments, cited } = parseCitations(text, listings);
 
   return (
     <div className="max-w-[75%] space-y-2">
       <div className="p-4 rounded-2xl rounded-tl-none shadow-sm text-sm bg-white text-gray-800 border border-gray-100">
-        {legacyImage && (
-          <img
-            src={legacyImage}
-            alt="DealFlow Product"
-            className="w-full h-auto max-h-60 object-cover rounded-lg mb-2 shadow-sm border border-gray-100"
-            onError={(e) => (e.currentTarget.style.display = "none")}
-          />
-        )}
         <p className="whitespace-pre-wrap">
           {segments.map((s, i) =>
             s.type === "text" ? (
