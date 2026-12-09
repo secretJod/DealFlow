@@ -15,8 +15,8 @@ python manage.py seed_listings --count 1000 --seed 7
 
 | Category | Listings | Price range (₹) |
 |---|---|---|
-| Electronics (phones, laptops, tablets, TVs, audio, cameras) | 80 | 350 – 1,10,000 |
-| Vehicles (motorbikes, scooters, EVs, cars) | 38 | 37,000 – 14,27,000 |
+| Electronics (phones, laptops, tablets, TVs, audio, cameras) | 80 | 350 – 1,00,000 |
+| Vehicles (motorbikes, scooters, EVs, cars) | 38 | 37,000 – 14,43,000 |
 | Home Appliances | 18 | 1,400 – 42,000 |
 | Sports (incl. bicycles) | 17 | 550 – 30,000 |
 | Furniture | 13 | 2,800 – 42,000 |
@@ -25,7 +25,7 @@ python manage.py seed_listings --count 1000 --seed 7
 | Gaming | 8 | 11,600 – 36,000 |
 | Musical Instruments | 6 | 6,000 – 11,200 |
 
-- **20 Indian cities.** 100+ distinct products, each cycled through before any repeats.
+- **20 Indian cities.** 115 distinct products, each cycled through before any repeats.
 - **Prices** = new price × yearly depreciation^age × condition factor (like new / excellent / good / fair) ± 8%, rounded the way people price things.
 - **Descriptions** mention condition, age and specifics (km driven, battery health, shutter count, RAM/SSD), which gives search and RAG something real to match on.
 - **Owners** are 14 users named `seed_*` with unusable passwords, so nobody can log in as them. `--reset` deletes only those users and their listings, never real data.
