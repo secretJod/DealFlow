@@ -31,9 +31,13 @@ function ChatRoom() {
     setLoading(true);
 
     try {
-      const response = await api.post("/api/ai/chat/", {
-        message: userMessage,
-      });
+      // /api/ai/chat requires the user's JWT (ADR 0002 §1, #62).
+      const token = localStorage.getItem("access_token");
+      const response = await api.post(
+        "/api/ai/chat/",
+        { message: userMessage },
+        token ? { headers: { Authorization: `Bearer ${token}` } } : {},
+      );
 
       setMessages((prev) => [
         ...prev,
@@ -52,7 +56,9 @@ function ChatRoom() {
         {
           sender: "bot",
           text:
+            (err.response?.status === 401 ? "Please log in to chat with the assistant." : null) ||
             err.response?.data?.error?.message ||
+            err.response?.data?.detail ||
             "I'm having trouble connecting to my brain. Please make sure the backend is running!",
         },
       ]);
