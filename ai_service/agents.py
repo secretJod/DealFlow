@@ -1,7 +1,25 @@
 import os
 from groq import Groq
 
-client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+_client = None
+
+
+class AINotConfigured(RuntimeError):
+    """Raised when GROQ_API_KEY is missing, so the service can still start (#41)."""
+
+
+def is_configured():
+    return bool(os.getenv("GROQ_API_KEY"))
+
+
+def get_client():
+    """Create the Groq client on first use instead of at import time."""
+    global _client
+    if _client is None:
+        if not is_configured():
+            raise AINotConfigured("GROQ_API_KEY is not set")
+        _client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+    return _client
 
 def get_ai_response(user_msg, intent, inventory, history):
     # --- 1. PRODUCT SEARCH (With Buying Logic) ---
@@ -37,7 +55,7 @@ def get_ai_response(user_msg, intent, inventory, history):
         system_msg = "You are a helpful assistant for DealFlow, a community marketplace."
 
     try:
-        completion = client.chat.completions.create(
+        completion = get_client().chat.completions.create(
             model="llama-3.3-70b-versatile",
             messages=[
                 {"role": "system", "content": f"{system_msg}\n\nHistory:\n{history}"},
@@ -46,5 +64,7 @@ def get_ai_response(user_msg, intent, inventory, history):
             temperature=0.2, 
         )
         return completion.choices[0].message.content
+    except AINotConfigured:
+        raise
     except Exception as e:
         return f"Agent Error: {str(e)}"
