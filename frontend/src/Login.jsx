@@ -1,5 +1,5 @@
 import { useState } from "react";
-import axios from "axios";
+import api from "./api/client";
 import { useNavigate } from "react-router-dom";
 
 function Login({ setToken }) {
@@ -13,7 +13,7 @@ function Login({ setToken }) {
 
     try {
       console.log("2. Sending data to Django..."); // <--- DEBUG LOG
-      const res = await axios.post("http://127.0.0.1:8000/api/token/", {
+      const res = await api.post("/api/token/", {
         username,
         password,
       });

@@ -55,9 +55,14 @@ Bash
 cd ../ai_service
 uv venv
 source .venv/bin/activate
-uv pip install -r requirements.txt
+uv sync                       # installs exactly what uv.lock pins (or: uv pip install -r requirements.txt)
 cp .env.example .env   # set GROQ_API_KEY; GROQ_MODEL defaults to openai/gpt-oss-120b
 python app.py
+
+> `ai_service/requirements.txt` is generated from `uv.lock`; don't edit it by hand. After changing
+> dependencies run `uv add <pkg>` then
+> `uv export --frozen --no-hashes --no-dev --no-emit-project -o requirements.txt`.
+> The first start downloads the HuggingFace encoder model (~100 MB) and torch is a large install.
 
 
 4. Setup Frontend (React)
@@ -65,6 +70,23 @@ Bash
 cd ../frontend
 npm install
 npm run dev
+
+### Troubleshooting: Docker can't reach PyPI (build timeouts)
+If `docker compose build` hangs or fails with `ReadTimeoutError` / `Could not fetch URL https://pypi.org/...`,
+Docker Desktop's VM has no working route/DNS to PyPI (common behind VPNs, proxies or corporate DNS). Options:
+
+1. **Run the Python services natively, only Postgres in Docker** (no PyPI access needed inside Docker):
+   ```bash
+   docker compose up -d db                        # pgvector/pgvector:pg16 image only
+   # terminal 2: cd ai_service && uv sync && python app.py
+   # terminal 3: cd backend && export DJANGO_DEBUG=True DATABASE_URL=postgres://dealflow:dealflow@localhost:5432/dealflow_db \
+   #             && python manage.py migrate && python manage.py runserver
+   # terminal 4: cd frontend && npm install && npm run dev
+   ```
+2. **Fix Docker networking:** Docker Desktop → Settings → Resources → Proxies (set your proxy), or
+   Settings → Docker Engine → add `"dns": ["8.8.8.8", "1.1.1.1"]`, Apply & Restart. Test with
+   `docker run --rm python:3.12-slim pip download --no-deps -d /tmp requests`.
+3. **Slow but reachable:** `PIP_DEFAULT_TIMEOUT=120 docker compose build`.
 
 📄 Tech Stack
 Component,Technologies
