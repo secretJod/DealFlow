@@ -3,7 +3,7 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 from dotenv import load_dotenv, find_dotenv
 from router import get_intent
-from agents import get_ai_response
+from agents import AINotConfigured, get_ai_response, is_configured
 
 load_dotenv(find_dotenv())
 app = Flask(__name__)
@@ -48,6 +48,8 @@ def save_turn(session_id, user_msg, response):
 
 @app.route('/chat', methods=['POST'])
 def chat():
+    if not is_configured():
+        return jsonify({"reply": "AI not configured", "error": "GROQ_API_KEY is not set"}), 503
     data = request.json
     user_msg = data.get("message", "")
     inventory = data.get("inventory", "No inventory available.")
@@ -71,6 +73,8 @@ def chat():
         
         return jsonify({"reply": response, "intent": intent})
     
+    except AINotConfigured as e:
+        return jsonify({"reply": "AI not configured", "error": str(e)}), 503
     except Exception as e:
         print(f"❌ ERROR: {str(e)}")
         return jsonify({"reply": "I'm having a brain freeze!", "error": str(e)}), 500
