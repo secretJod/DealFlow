@@ -104,7 +104,7 @@ JWT required. PATCH takes any subset of the writable fields. 200 (PUT/PATCH), 20
 ## AI chat
 
 ### `POST /api/ai/chat/` (contract v2, #20 / ADR 0002)
-Public today (anonymous users get no memory). Optional JWT: logged-in users get per-user memory.
+**JWT required** (`Authorization: Bearer <access>`), per ADR 0002 §1. Rate limit: 20 requests/min per user (`AI_CHAT_RATE`).
 ```json
 { "message": "road bike under 15k in Pune", "conversation_id": "optional, opaque string" }
 ```
@@ -112,6 +112,8 @@ Public today (anonymous users get no memory). Optional JWT: logged-in users get 
 |---|---|
 | 200 | `{"conversation_id": "user:17", "intent": "product_search", "reply": "This Trek [listing:41] is ₹12,500 …", "listings": [{"id": 41, "title": "…", "price": "12500.00", "location": "Pune", "image_url": "…"}]}` |
 | 400 | `{"error": {"code": "bad_request", …}}`: empty message |
+| 401 | not logged in (standard DRF `{"detail": …}`) |
+| 429 | rate limit exceeded (DRF `{"detail": …}`, `Retry-After` header) |
 | 502 / 503 / 504 | `{"error": {"code": "retrieval_failed" \| "ai_unavailable" \| "ai_timeout", "message": "…", "request_id": "…"}}` |
 
 `reply` cites listings as `[listing:ID]`. `listings` holds the cited listings in citation order, loaded from the DB (IDs that don't exist are dropped). The UI renders cards from `listings`. There is no more `PRODUCT_ID:` tag.

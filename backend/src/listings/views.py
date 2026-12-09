@@ -7,15 +7,25 @@ from django.contrib.auth.models import User
 from rest_framework import permissions, generics, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 
 from .models import Listing
 from .serializers import ListingSerializer
 
 # --- AI Chat View (The Brain Connection) ---
+class AIChatThrottle(UserRateThrottle):
+    """ADR 0002: per-user chat rate limit (each turn costs LLM tokens)."""
+    scope = "ai_chat"
+    rate = os.getenv("AI_CHAT_RATE", "20/min")
+
+
 class AIChatView(APIView):
     """Contract v2 (ADR 0002, #20). The AI service retrieves via /api/search itself,
     so no inventory is sent. Cited listings are hydrated here from the DB, which
     drops any ID that does not exist (the last-line hallucination guard)."""
+
+    permission_classes = (permissions.IsAuthenticated,)  # ADR 0002 §1: JWT required
+    throttle_classes = (AIChatThrottle,)
 
     def post(self, request):
         user_message = (request.data.get("message") or "").strip()
@@ -23,9 +33,9 @@ class AIChatView(APIView):
             return Response({"error": {"code": "bad_request", "message": "message is required"}},
                             status=status.HTTP_400_BAD_REQUEST)
         request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
-        user_id = request.user.id if request.user.is_authenticated else None
+        user_id = request.user.id
         # Opaque string; becomes the Conversation UUID once #22 lands.
-        conversation_id = request.data.get("conversation_id") or (f"user:{user_id}" if user_id else None)
+        conversation_id = request.data.get("conversation_id") or f"user:{user_id}"
 
         base = os.getenv("FLASK_AI_URL", "http://127.0.0.1:5001").rstrip("/")
         if base.endswith("/chat"):  # tolerate the old v1 value of FLASK_AI_URL
