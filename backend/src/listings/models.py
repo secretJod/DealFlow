@@ -32,6 +32,8 @@ class ListingEmbedding(models.Model):
     kind = models.CharField(max_length=16, choices=Kind.choices, default=Kind.TEXT)
     model = models.CharField(max_length=100, help_text="Embedding model id, e.g. BAAI/bge-small-en-v1.5")
     embedding = VectorField(dimensions=EMBEDDING_DIMENSIONS)
+    content_hash = models.CharField(max_length=64, blank=True, default="",
+                                    help_text="sha256 of model + input text; re-embed when it changes")
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
