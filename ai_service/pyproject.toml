@@ -13,6 +13,12 @@ dependencies = [
     "langchain-huggingface>=1.2.0",
     "python-dotenv>=1.2.1",
     "semantic-router[local]>=0.1.12",
+    "sentence-transformers>=5.2",
     "torch>=2.10.0",
     "transformers>=4.57.6",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
 ]

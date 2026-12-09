@@ -51,7 +51,7 @@ jobs:
         run: python manage.py test
 
   ai_service:
-    name: AI service (syntax check)
+    name: AI service (syntax check + unit tests)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +60,10 @@ jobs:
           python-version: "3.12"
       - name: Compile all modules
         run: python -m compileall -q ai_service
+      - name: RAG unit tests (#20; no model download, no network)
+        run: |
+          pip install pytest requests
+          python -m pytest -q ai_service/tests
 
   frontend:
     name: Frontend lint + build

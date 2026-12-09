@@ -21,50 +21,49 @@ def get_client():
         _client = Groq(api_key=os.getenv("GROQ_API_KEY"))
     return _client
 
-def get_ai_response(user_msg, intent, inventory, history):
-    # --- 1. PRODUCT SEARCH (With Buying Logic) ---
-    if intent == "product_search":
-        system_msg = (
-            "You are the DealFlow Sales Assistant. "
-            "Your ONLY knowledge of products comes from this LIVE INVENTORY: \n"
-            f"--- START INVENTORY ---\n{inventory}\n--- END INVENTORY ---\n"
-            "INSTRUCTIONS:\n"
-            "1. If an item is in stock, describe it and ALWAYS include its Image_URL.\n"
-            "2. If the user expresses interest in buying or seeing a specific product, "
-            "you MUST end your message with the tag 'PRODUCT_ID: [ID]' using the ID from the inventory.\n"
-            "3. Example: 'That iPhone looks great! PRODUCT_ID: 5'.\n"
-            "4. If the product is not in the list, say it's out of stock."
-        )
+PRODUCT_PROMPT = (
+    "You are the DealFlow Sales Assistant. You may ONLY recommend listings from the "
+    "RETRIEVED LISTINGS below; they are the best matches for the user's request.\n"
+    "--- RETRIEVED LISTINGS ---\n{context}\n--- END ---\n"
+    "RULES:\n"
+    "1. Every time you mention a listing, cite it exactly as [listing:ID] (no spaces), e.g. "
+    "'This Trek road bike [listing:41] is ₹12,500.'\n"
+    "2. Never invent listings, prices or details that are not above.\n"
+    "3. If nothing above fits, say so honestly and suggest refining the search.\n"
+    "4. Do not paste image URLs; the app shows listing cards for your citations.\n"
+    "5. Prices are in INR (₹). Be concise."
+)
 
-    # --- 2. SELLING HELP ---
-    elif intent == "selling_help":
-        system_msg = (
+
+def system_prompt(intent, context=""):
+    if intent == "product_search":
+        return PRODUCT_PROMPT.format(context=context)
+    if intent == "selling_help":
+        return (
             "You are a Marketplace Appraiser. Suggest a fair market price in INR (₹) "
             "based on common trends. Ask about the item's condition to be more accurate."
         )
-
-    # --- 3. POLICY SEARCH ---
-    elif intent == "policy_search":
-        system_msg = (
+    if intent == "policy_search":
+        return (
             "You are a Support Agent for DealFlow. Shipping takes 3-5 days. "
             "Returns are allowed within 30 days."
         )
+    return "You are a helpful assistant for DealFlow, a community marketplace."
 
-    # --- 4. FALLBACK ---
-    else:
-        system_msg = "You are a helpful assistant for DealFlow, a community marketplace."
 
-    try:
-        completion = get_client().chat.completions.create(
-            model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
-            messages=[
-                {"role": "system", "content": f"{system_msg}\n\nHistory:\n{history}"},
-                {"role": "user", "content": user_msg}
-            ],
-            temperature=0.2, 
-        )
-        return completion.choices[0].message.content
-    except AINotConfigured:
-        raise
-    except Exception as e:
-        return f"Agent Error: {str(e)}"
+def get_ai_response(user_msg, intent, context, history):
+    """Returns (reply, usage). `context` is the formatted top-N listings (RAG)."""
+    model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+    messages = [{"role": "system", "content": system_prompt(intent, context)}]
+    messages += [m for m in history if m.get("role") in ("user", "assistant")]
+    messages.append({"role": "user", "content": user_msg})
+    completion = get_client().chat.completions.create(
+        model=model, messages=messages, temperature=0.2,
+    )
+    u = getattr(completion, "usage", None)
+    usage = {
+        "model": model,
+        "prompt_tokens": getattr(u, "prompt_tokens", None),
+        "completion_tokens": getattr(u, "completion_tokens", None),
+    }
+    return completion.choices[0].message.content, usage
