@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import axios from "axios";
+import api, { mediaUrl } from "./api/client";
 import { useNavigate } from "react-router-dom";
 
 function Profile({ setToken }) {
@@ -15,7 +15,7 @@ function Profile({ setToken }) {
       }
 
       try {
-        const res = await axios.get("http://127.0.0.1:8000/api/profile/", {
+        const res = await api.get("/api/profile/", {
           headers: { Authorization: `Bearer ${token}` },
         });
         setMyAds(res.data);
@@ -67,9 +67,7 @@ function Profile({ setToken }) {
             >
               <img
                 src={
-                  ad.image.startsWith("http")
-                    ? ad.image
-                    : `http://127.0.0.1:8000${ad.image}`
+                  mediaUrl(ad.image)
                 }
                 className="w-24 h-24 object-cover rounded-lg shadow-sm"
                 alt={ad.title}

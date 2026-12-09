@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import axios from "axios";
+import api, { mediaUrl } from "./api/client";
 
 function Home() {
   const [listings, setListings] = useState([]);
@@ -7,7 +7,7 @@ function Home() {
   useEffect(() => {
     const fetchListings = async () => {
       try {
-        const res = await axios.get("http://127.0.0.1:8000/api/listings/");
+        const res = await api.get("/api/listings/");
         setListings(res.data);
       } catch (err) {
         console.error("Error fetching listings:", err);
@@ -41,7 +41,7 @@ function Home() {
             <div className="h-48 overflow-hidden bg-gray-200">
               {item.image ? (
                 <img
-                  src={item.image}
+                  src={mediaUrl(item.image)}
                   alt={item.title}
                   className="w-full h-full object-cover"
                 />
