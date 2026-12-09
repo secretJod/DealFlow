@@ -1,0 +1,4 @@
+# HuggingFace models pre-downloaded and cached in CI (one repo id per line).
+# Changing this file invalidates the CI cache.
+sentence-transformers/all-MiniLM-L6-v2   # ai_service: semantic-router HuggingFaceEncoder default
+BAAI/bge-small-en-v1.5                   # backend: listing embeddings (Phase 1, ADR 0001)
