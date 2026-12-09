@@ -9,6 +9,7 @@ dependencies = [
     "flask>=3.1.2",
     "flask-cors>=6.0.2",
     "groq>=1.0.0",
+    "gunicorn",
     "langchain-huggingface>=1.2.0",
     "python-dotenv>=1.2.1",
     "semantic-router[local]>=0.1.12",
