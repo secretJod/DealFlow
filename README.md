@@ -71,6 +71,19 @@ cd ../frontend
 npm install
 npm run dev
 
+### Quick start: `make dev` (recommended on macOS)
+Runs Postgres + pgvector in Docker (no PyPI needed inside Docker) and the backend, AI service and frontend natively.
+Needs Docker Desktop, [uv](https://docs.astral.sh/uv/) and Node 20+.
+```bash
+cp ai_service/.env.example ai_service/.env   # set GROQ_API_KEY
+make dev          # or: scripts/dev.sh   → http://127.0.0.1:5173 (API :8000, AI :5001)
+make dev-down     # stop the DB container (data is kept)
+```
+- The DB listens on **localhost:5433** by default (5432 is often a local Postgres). Override with `DB_PORT=…`.
+- Ports already taken? `BACKEND_PORT=8010 AI_PORT=5011 WEB_PORT=5183 make dev`
+- `SKIP_INSTALL=1 make dev` skips dependency installs on restarts. `make test-backend` runs the Django tests against the dev DB.
+- The script **always** uses the local Docker DB (`DEV_DATABASE_URL` to override). It never reads `DATABASE_URL` from `backend/.env`, so it can't hit production.
+
 ### Troubleshooting: Docker can't reach PyPI (build timeouts)
 If `docker compose build` hangs or fails with `ReadTimeoutError` / `Could not fetch URL https://pypi.org/...`,
 Docker Desktop's VM has no working route/DNS to PyPI (common behind VPNs, proxies or corporate DNS). Options:
