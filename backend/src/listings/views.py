@@ -8,7 +8,8 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 
 from .models import Listing
-from .serializers import ListingSerializer
+from .search import hybrid_search
+from .serializers import ListingSerializer, SearchParamsSerializer, SearchResultSerializer
 
 # --- AI Chat View (The Brain Connection) ---
 class AIChatView(APIView):
@@ -97,3 +98,41 @@ class UserProfileView(generics.ListAPIView):
     permission_classes = [permissions.IsAuthenticated]
     def get_queryset(self):
         return Listing.objects.filter(owner=self.request.user)
+
+
+# --- Hybrid search (#18): GET /api/search ---
+import logging  # noqa: E402
+import time  # noqa: E402
+
+search_logger = logging.getLogger("src.listings.search")
+
+
+class SearchView(APIView):
+    permission_classes = (permissions.AllowAny,)
+    authentication_classes = ()  # public; don't 401 on a stale token
+
+    def get(self, request):
+        request_id = request.headers.get("X-Request-ID", "")
+        params = SearchParamsSerializer(data=request.query_params)
+        params.is_valid(raise_exception=True)
+        p = params.validated_data
+
+        started = time.perf_counter()
+        hits = hybrid_search(
+            p["q"], limit=p["limit"],
+            category=p.get("category") or None,
+            min_price=p.get("min_price"), max_price=p.get("max_price"),
+            location=p.get("location") or None,
+        )
+        search_logger.info(
+            "search request_id=%s q=%r results=%d ms=%.1f",
+            request_id, p["q"], len(hits), (time.perf_counter() - started) * 1000,
+        )
+        data = SearchResultSerializer(
+            [listing for listing, _ in hits], many=True,
+            context={"request": request, "scores": {l.id: s for l, s in hits}},
+        ).data
+        response = Response({"results": data, "count": len(data)})
+        if request_id:
+            response["X-Request-ID"] = request_id
+        return response

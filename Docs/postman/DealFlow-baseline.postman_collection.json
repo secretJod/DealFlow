@@ -455,6 +455,157 @@
       ]
     },
     {
+      "name": "Search",
+      "item": [
+        {
+          "name": "Search — hybrid",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-ID",
+                "value": "postman-search"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/search?q=bike&limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "bike"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "pm.test('shape', () => { pm.expect(b).to.have.keys('results','count'); pm.expect(b.count).to.eql(b.results.length); });",
+                  "pm.test('request id echoed', () => pm.expect(pm.response.headers.get('X-Request-ID')).to.eql('postman-search'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Search — filtered",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-ID",
+                "value": "postman-search"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/search?q=bike&category=Sports&max_price=500&location=pune",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "bike"
+                },
+                {
+                  "key": "category",
+                  "value": "Sports"
+                },
+                {
+                  "key": "max_price",
+                  "value": "500"
+                },
+                {
+                  "key": "location",
+                  "value": "pune"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.response.json().results.forEach(r => { pm.expect(r.category.toLowerCase()).to.eql('sports'); pm.expect(parseFloat(r.price)).to.be.at.most(500); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Search — missing q (400)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-ID",
+                "value": "postman-search"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/search?limit=5",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "5"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "AI chat",
       "item": [
         {
