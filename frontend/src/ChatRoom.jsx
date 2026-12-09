@@ -1,5 +1,7 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import api from "./api/client";
+import BotMessage from "./chat/BotMessage";
+import ListingModal from "./chat/ListingModal";
 
 function ChatRoom() {
   const [messages, setMessages] = useState([
@@ -10,15 +12,9 @@ function ChatRoom() {
   ]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [openListingId, setOpenListingId] = useState(null);
   const scrollRef = useRef(null);
-
-  // --- 1. IMAGE EXTRACTION HELPER ---
-  const extractImageUrl = (text) => {
-    // Looks for http/https links ending in common image extensions
-    const urlRegex = /(https?:\/\/[^\s]+?\.(?:png|jpe?g|gif|webp))/i;
-    const match = text.match(urlRegex);
-    return match ? match[0] : null;
-  };
+  const closeListing = useCallback(() => setOpenListingId(null), []);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -35,9 +31,13 @@ function ChatRoom() {
     setLoading(true);
 
     try {
-      const response = await api.post("/api/ai/chat/", {
-        message: userMessage,
-      });
+      // /api/ai/chat requires the user's JWT (ADR 0002 §1, #62).
+      const token = localStorage.getItem("access_token");
+      const response = await api.post(
+        "/api/ai/chat/",
+        { message: userMessage },
+        token ? { headers: { Authorization: `Bearer ${token}` } } : {},
+      );
 
       setMessages((prev) => [
         ...prev,
@@ -46,14 +46,20 @@ function ChatRoom() {
           text:
             response.data.reply ||
             "I processed that, but had no specific answer.",
+          listings: response.data.listings || [],
         },
       ]);
     } catch (err) {
+      // ADR 0002 error body: { error: { code, message, request_id } }
       setMessages((prev) => [
         ...prev,
         {
           sender: "bot",
-          text: "I'm having trouble connecting to my brain. Please make sure the backend is running!",
+          text:
+            (err.response?.status === 401 ? "Please log in to chat with the assistant." : null) ||
+            err.response?.data?.error?.message ||
+            err.response?.data?.detail ||
+            "I'm having trouble connecting to my brain. Please make sure the backend is running!",
         },
       ]);
     } finally {
@@ -82,41 +88,20 @@ function ChatRoom() {
           ref={scrollRef}
           className="flex-1 overflow-y-auto p-6 space-y-4 bg-slate-50 scroll-smooth"
         >
-          {messages.map((msg, index) => {
-            // --- 2. LOGIC TO PROCESS IMAGE ---
-            const imageUrl = extractImageUrl(msg.text);
-            // Hide the long URL from the text bubble so it looks clean
-            const cleanText = imageUrl
-              ? msg.text.replace(imageUrl, "").trim()
-              : msg.text;
-
-            return (
-              <div
-                key={index}
-                className={`flex ${msg.sender === "user" ? "justify-end" : "justify-start"}`}
-              >
-                <div
-                  className={`max-w-[75%] p-4 rounded-2xl shadow-sm text-sm ${
-                    msg.sender === "user"
-                      ? "bg-teal-900 text-white rounded-tr-none"
-                      : "bg-white text-gray-800 border border-gray-100 rounded-tl-none"
-                  }`}
-                >
-                  {/* Render Image if URL exists */}
-                  {imageUrl && (
-                    <img
-                      src={imageUrl}
-                      alt="DealFlow Product"
-                      className="w-full h-auto max-h-60 object-cover rounded-lg mb-2 shadow-sm border border-gray-100"
-                      onError={(e) => (e.target.style.display = "none")}
-                    />
-                  )}
-
-                  <p className="whitespace-pre-wrap">{cleanText}</p>
+          {messages.map((msg, index) => (
+            <div
+              key={index}
+              className={`flex ${msg.sender === "user" ? "justify-end" : "justify-start"}`}
+            >
+              {msg.sender === "user" ? (
+                <div className="max-w-[75%] p-4 rounded-2xl rounded-tr-none shadow-sm text-sm bg-teal-900 text-white">
+                  <p className="whitespace-pre-wrap">{msg.text}</p>
                 </div>
-              </div>
-            );
-          })}
+              ) : (
+                <BotMessage text={msg.text} listings={msg.listings} onOpenListing={setOpenListingId} />
+              )}
+            </div>
+          ))}
 
           {/* Typing Indicator */}
           {loading && (
@@ -152,6 +137,9 @@ function ChatRoom() {
           </button>
         </div>
       </div>
+      {openListingId !== null && (
+        <ListingModal key={openListingId} id={openListingId} onClose={closeListing} />
+      )}
     </div>
   );
 }
