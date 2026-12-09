@@ -114,8 +114,13 @@ function ChatRoom() {
         status === 401
           ? "Please log in to chat with the assistant."
           : status === 429
-            ? "You're sending messages too fast. Please wait a moment."
+            ? `You're sending messages too fast. Please wait ${
+                Number(err.response.headers?.["retry-after"]) > 0
+                  ? `${Number(err.response.headers["retry-after"])} seconds`
+                  : "a moment"
+              } and try again.`
             : err.response?.data?.error?.message ||
+              err.response?.data?.detail ||
               "I'm having trouble connecting to my brain. Please make sure the backend is running!";
       setMessages((prev) => [...prev, { sender: "bot", text }]);
     } finally {
