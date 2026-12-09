@@ -135,3 +135,8 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # These tell Django to use Cloudinary instead of your local folder
 DEFAULT_FILE_STORAGE = 'cloudinary_storage.storage.MediaCloudinaryStorage'
 STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+
+# --- Embeddings (#17) ---
+EMBEDDING_MODEL = os.environ.get('EMBEDDING_MODEL', 'BAAI/bge-small-en-v1.5')  # must output 384-d vectors
+EMBEDDINGS_ON_SAVE = env_bool('EMBEDDINGS_ON_SAVE', True)  # embed listings on create/update
+EMBEDDINGS_ASYNC = env_bool('EMBEDDINGS_ASYNC', True)  # off: embed inside the request (tests)
