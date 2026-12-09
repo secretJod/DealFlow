@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'cloudinary_storage',  # Must be above staticfiles
     'django.contrib.staticfiles',
+    'django.contrib.postgres',   # pgvector HnswIndex (issue #16)
     'cloudinary',          # Cloudinary support
     'rest_framework',
     'corsheaders',
