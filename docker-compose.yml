@@ -20,6 +20,8 @@ services:
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       FLASK_DEBUG: "True"
       PORT: "5001"
+      DJANGO_URL: http://backend:8000   # RAG retrieval via /api/search (#20)
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
     ports: ["5001:5001"]
     volumes: [hf_cache:/root/.cache/huggingface]
 
@@ -30,7 +32,8 @@ services:
       DJANGO_DEBUG: "True"
       DEBUG: "True"
       DATABASE_URL: postgres://dealflow:dealflow@db:5432/dealflow_db
-      FLASK_AI_URL: http://ai_service:5001/chat
+      FLASK_AI_URL: http://ai_service:5001   # base URL; Django calls /v2/chat (#20)
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
       CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
       CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
       CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
