@@ -7,41 +7,100 @@ from semantic_router.index import LocalIndex
 # ai_service/router.py
 
 
+# Utterances are written to cover how people actually phrase each intent.
+# They are deliberately NOT copied from evals/intent_labels.json, so the eval
+# (python -m evals.eval_intents) measures generalisation, not memorisation.
+
+# BUY: the user wants to find / see / buy something from our inventory.
 product_route = Route(
     name="product_search",
     utterances=[
-        "what products do you have?", 
-        "show me the items",
-        "do you have any", # Semantic router understands "do you have any [X]"
-        "is there a [...] in stock", 
-        "search for",
-        "I want to buy",
-        "check availability for"
+        "show me phones",
+        "show me laptops under 30000",
+        "show me bikes in Pune",
+        "do you have a washing machine",
+        "do you have any chairs for sale",
+        "do you sell cameras",
+        "have you got any iPads",
+        "is there a microwave available",
+        "is this item still available",
+        "I am looking for a desk",
+        "I'm searching for a used car",
+        "I want to buy a mobile phone",
+        "I need a cheap fridge",
+        "find me a mattress",
+        "can I buy a TV here",
+        "what furniture do you have",
+        "what items are available near me",
+        "list all the phones",
+        "browse electronics",
+        "any good deals on headphones",
+        "recommend a bicycle under 10k",
+        "I want a second hand bed",
+        "anything for my living room",
+        "which laptops are in stock",
     ],
-    score_threshold=0.3 # Adjust this threshold based on testing to balance accuracy and recall
+    score_threshold=0.6,
 )
 
-# Define the "Selling" intent (Global Knowledge Price Suggestion)
+# SELL: the user owns something and wants to sell it or know what it is worth.
 sell_route = Route(
     name="selling_help",
     utterances=[
-        "how much is my phone worth?", "suggest a price for my bike",
-        "help me value this item", "what is a good selling price?",
-        "i want to sell my laptop", "appraise this product"
-    ]
+        "sell my phone",
+        "I want to sell my laptop",
+        "I want to sell my old bike",
+        "how do I sell something here",
+        "how can I post an ad for my chair",
+        "I want to list my TV for sale",
+        "how much is my phone worth",
+        "what is my car worth",
+        "what price should I ask for my sofa",
+        "what should I charge for my used watch",
+        "how much should I sell my camera for",
+        "how much money can I get for my tablet",
+        "suggest a price for my bicycle",
+        "help me value my guitar",
+        "is this a good price for my old laptop",
+        "what is the resale value of my headphones",
+        "appraise my furniture",
+        "give me a price estimate for selling my fridge",
+        "I'm getting rid of my old desk",
+        "price my used iPhone",
+    ],
+    score_threshold=0.6,
 )
 
-# Define the "Policy" intent (FAQ logic)
+# SUPPORT: platform policy questions (shipping, returns, refunds, contact).
 policy_route = Route(
     name="policy_search",
     utterances=[
-        "what is your return policy?", "how long does shipping take?",
-        "do you offer refunds?", "how can I contact support?"
-    ]
+        "what is your return policy",
+        "can I return an item",
+        "how do I return a product",
+        "how many days do I have to send it back",
+        "do you offer refunds",
+        "how do I get a refund",
+        "how long does shipping take",
+        "when will my order be delivered",
+        "how much does delivery cost",
+        "do you deliver to my city",
+        "where is my order",
+        "is there a warranty",
+        "what if the product arrives damaged",
+        "how can I contact support",
+        "how do I talk to customer service",
+        "what payment methods do you accept",
+        "is it safe to pay on DealFlow",
+    ],
+    score_threshold=0.6,
 )
 
 # Initialize the Brain
-encoder = HuggingFaceEncoder()
+# bge-small (same model as listing search, #17) separates buy vs sell phrasing far better
+# than the all-MiniLM-L6-v2 default. Override with ROUTER_ENCODER_MODEL.
+import os
+encoder = HuggingFaceEncoder(name=os.getenv("ROUTER_ENCODER_MODEL", "BAAI/bge-small-en-v1.5"))
 idx = LocalIndex()
 routes = [product_route, sell_route, policy_route]  
 rl = SemanticRouter(encoder=encoder, routes=routes,index=idx,auto_sync="local")
@@ -49,12 +108,15 @@ if not rl.index.is_ready():
     
     pass 
 
+from intent_rules import disambiguate  # buy/sell tie-breaker (fast, unit-tested)
+
+
 def get_intent(query):
     try:
         # Check if index is ready before calling
         if rl.index.is_ready():
             result = rl(query)
-            return result.name if result else None
+            return disambiguate(query, result.name if result else None)
         else:
             print("⚠️ Router Index still warming up...")
             return None
