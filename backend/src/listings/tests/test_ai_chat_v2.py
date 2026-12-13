@@ -47,7 +47,7 @@ class AIChatV2Tests(APITestCase):
         res = self.client.post(URL, {"message": "stuff"}, format="json")
         self.assertEqual(res.status_code, 200)
         self.assertEqual([c["id"] for c in res.data["listings"]], [self.lamp.id, self.bike.id])
-        self.assertEqual(set(res.data["listings"][0]), {"id", "title", "price", "location", "image_url"})
+        self.assertEqual(set(res.data["listings"][0]), {"id", "title", "price", "location", "image_url", "category"})  # agreed card shape (#73)
 
     @mock.patch("src.listings.views.requests.post")
     def test_anonymous_user_is_401_and_ai_not_called(self, post):
