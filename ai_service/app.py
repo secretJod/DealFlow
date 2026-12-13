@@ -7,7 +7,7 @@ from flask import Flask, request, jsonify
 from dotenv import load_dotenv, find_dotenv
 from router import get_intent
 import rag
-from agents import AINotConfigured, get_ai_response, is_configured
+from agents import AINotConfigured, LLMTimeout, get_ai_response, is_configured, rewrite_query
 
 load_dotenv(find_dotenv())
 app = Flask(__name__)
@@ -25,6 +25,9 @@ from threading import Lock
 # MAX_HISTORY_MESSAGES messages; at most MAX_SESSIONS sessions are kept (LRU).
 MAX_HISTORY_MESSAGES = int(os.getenv("CHAT_MAX_HISTORY", "10"))
 MAX_SESSIONS = int(os.getenv("CHAT_MAX_SESSIONS", "1000"))
+# Must stay below Django's AI_CHAT_TIMEOUT_SECONDS (default 25) by ~2 s.
+AI_DEADLINE_SECONDS = float(os.getenv("AI_DEADLINE_SECONDS", "22"))
+RETRIEVAL_INTENTS = ("product_search", "selling_help")
 chat_memory = OrderedDict()
 _memory_lock = Lock()
 
@@ -86,19 +89,44 @@ def chat_v2():
     history = history[-MAX_HISTORY_MESSAGES:]
 
     t0 = time.perf_counter()
-    intent = get_intent(user_msg)
-    timings, top = {}, []
-    if intent == "product_search":
+    # Answer before Django's own timeout (AI_CHAT_TIMEOUT_SECONDS, default 25 s).
+    deadline = time.monotonic() + AI_DEADLINE_SECONDS
+    router_intent = get_intent(user_msg)
+    # Bug 1: the router returns None for many real product questions ("Show me
+    # iPhones under 50000"). Unknown intent is treated as product search so the
+    # answer is always grounded in retrieved listings, never invented.
+    intent = router_intent or "product_search"
+
+    timings, top, stats = {}, [], None
+    search_query, rewrite_method = user_msg, "none"
+    if intent in RETRIEVAL_INTENTS:
+        # Bug 3: follow-ups ("Any of those in Jaipur?") are rewritten into a
+        # standalone query using the conversation before retrieval.
+        t_rw = time.perf_counter()
+        search_query, rewrite_method = rewrite_query(user_msg, history, deadline)
+        timings["rewrite"] = round((time.perf_counter() - t_rw) * 1000)
+        filters = {k: v for k, v in (data.get("filters") or {}).items() if v not in (None, "")}
+        if intent == "product_search":
+            for key, value in rag.extract_price_filters(search_query).items():
+                filters.setdefault(key, value)
         try:
-            top, timings = rag.retrieve(user_msg, filters=data.get("filters"), request_id=request_id)
+            top, t_ret = rag.retrieve(search_query, filters=filters or None, request_id=request_id)
+            timings.update(t_ret)
         except rag.RetrievalError as exc:
             log.error("[%s] retrieval failed: %s", request_id, exc)
             return _error("retrieval_failed", "search is unavailable", 502, request_id)
+        if intent == "selling_help":
+            # Bug 4: appraisals are grounded in comparable DealFlow listings.
+            stats = rag.price_stats(top)
 
     try:
         t_llm = time.perf_counter()
-        reply, usage = get_ai_response(user_msg, intent, rag.format_context(top), history)
+        reply, usage = get_ai_response(user_msg, intent, rag.format_context(top), history,
+                                       deadline=deadline, stats=stats)
         timings["llm"] = round((time.perf_counter() - t_llm) * 1000)
+    except LLMTimeout as exc:
+        log.error("[%s] %s", request_id, exc)
+        return _error("ai_timeout", "The AI took too long to respond.", 504, request_id)
     except AINotConfigured as exc:
         return _error("ai_unavailable", str(exc), 503, request_id)
     except Exception as exc:
@@ -111,15 +139,19 @@ def chat_v2():
     save_turn(conversation_id, user_msg, reply)
     timings["total"] = round((time.perf_counter() - t0) * 1000)
     usage["latency_ms"] = timings
-    log.info("[%s] intent=%s candidates=%s top=%s cited=%s usage=%s", request_id, intent,
+    log.info("[%s] router=%s intent=%s rewrite=%s query=%r candidates=%s top=%s cited=%s usage=%s",
+             request_id, router_intent, intent, rewrite_method, search_query,
              timings.get("candidates"), shown_ids, cited, usage)
     return jsonify({
         "request_id": request_id,
         "conversation_id": conversation_id,
         "intent": intent,
+        "router_intent": router_intent,
         "reply": reply,
+        "rewritten_query": search_query if rewrite_method != "none" else None,
         "cited_listing_ids": cited,
         "retrieved_listing_ids": shown_ids,
+        "price_estimate": stats,
         "usage": usage,
     })
 

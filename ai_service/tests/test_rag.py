@@ -141,3 +141,27 @@ def test_citations_are_ordered_deduped_and_restricted_to_shown():
 def test_strip_invalid_citations_removes_hallucinated_ids():
     out = rag.strip_invalid_citations("A [listing:4] B [listing:999]", [4])
     assert "[listing:4]" in out and "999" not in out
+
+
+# --- price filters + comparable stats (#20 bot-test) ------------------------------
+@pytest.mark.parametrize("query,expected", [
+    ("Show me iPhones under 50000", {"max_price": 50000}),
+    ("bike below 15k in Pune", {"max_price": 15000}),
+    ("laptop with a budget of 1.5 lakh", {"max_price": 150000}),
+    ("phones over 20000 under 40,000", {"min_price": 20000, "max_price": 40000}),
+    ("iPhone 13 Pro Max 256GB", {}),
+    ("Any of those in Jaipur?", {}),
+])
+def test_extract_price_filters(query, expected):
+    assert rag.extract_price_filters(query) == expected
+
+
+def test_price_stats_median_and_quartiles():
+    st = rag.price_stats([listing(1, price="100"), listing(2, price="300"), listing(3, price="200"),
+                          listing(4, price="n/a")])
+    assert (st["low"], st["mid"], st["high"], st["n"]) == (150, 200, 250, 3)
+    assert st["comparable_ids"] == [1, 2, 3]
+
+
+def test_price_stats_empty():
+    assert rag.price_stats([]) is None

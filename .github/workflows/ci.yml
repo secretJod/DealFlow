@@ -60,9 +60,9 @@ jobs:
           python-version: "3.12"
       - name: Compile all modules
         run: python -m compileall -q ai_service
-      - name: RAG unit tests (#20; no model download, no network)
+      - name: AI unit tests (#20; RAG + /v2/chat, faked router/search/Groq)
         run: |
-          pip install pytest requests
+          pip install pytest requests flask python-dotenv "groq>=1.0" httpx
           python -m pytest -q ai_service/tests
 
   frontend:

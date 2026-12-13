@@ -126,10 +126,17 @@ Headers: `X-Request-ID` (optional), `Authorization: Bearer $INTERNAL_API_TOKEN` 
 { "user_id": 17, "conversation_id": "user:17", "message": "…", "history": [{"role": "user", "content": "…"}] }
 ```
 `history` is optional: until #22 lands, Flask keeps the last 10 messages per `conversation_id` in memory.
-→ `{"request_id", "conversation_id", "intent", "reply", "cited_listing_ids": [41], "retrieved_listing_ids": [41, 57, …], "usage": {"model", "prompt_tokens", "completion_tokens", "latency_ms": {"candidates", "retrieve", "rerank", "llm", "total"}}}`.
-Errors: `{"error": {"code", "message", "request_id"}}` with 400 / 401 / 502 / 503.
+→ `{"request_id", "conversation_id", "intent", "router_intent", "reply", "rewritten_query", "cited_listing_ids": [41], "retrieved_listing_ids": [41, 57, …], "price_estimate", "usage": {"model", "prompt_tokens", "completion_tokens", "llm_attempts", "latency_ms": {"rewrite", "candidates", "retrieve", "rerank", "llm", "total"}}}`.
 
-Env (AI service): `DJANGO_URL` (default `http://127.0.0.1:8000`), `RAG_RETRIEVE_K`=30, `RAG_TOP_N`=5, `RERANK_MODEL`, `RAG_SEARCH_TIMEOUT`=3 s, `RAG_WARMUP`=true (load the re-ranker at boot), `INTERNAL_API_TOKEN`.
+Pipeline details:
+- **Intent:** `router_intent` is the Semantic Router result. When it is `null`, the request is treated as `product_search`, so the answer is always grounded in listings.
+- **Query rewrite:** when there is history, follow-ups ("Any of those in Jaipur?") are rewritten into a standalone query (`rewritten_query`) by the LLM (`GROQ_REWRITE_MODEL`, default `GROQ_MODEL`, 3 s budget). If that fails, a heuristic prepends the previous user question.
+- **Price filters:** "under 50000", "below 15k", "budget of 1.5 lakh", "over 20000" become `max_price` / `min_price` filters on `/api/search` (product search only).
+- **Appraisal (`selling_help`):** retrieves comparable listings and returns `price_estimate: {low, mid, high, n, currency, comparable_ids, source: "comparables"}` (quartiles and median of comparable prices), or `null` when there are no comparables. The reply cites the comparables.
+- **Latency budget:** the whole request must finish within `AI_DEADLINE_SECONDS` (22 s, below Django's `AI_CHAT_TIMEOUT_SECONDS`). Each LLM attempt is capped at `LLM_ATTEMPT_TIMEOUT_SECONDS` (10 s), with one retry and no hidden SDK retries. gpt-oss models run with `GROQ_REASONING_EFFORT=low` and `LLM_MAX_COMPLETION_TOKENS=700`. If no answer arrives in time → `504 ai_timeout`.
+Errors: `{"error": {"code", "message", "request_id"}}` with 400 / 401 / 502 / 503 / 504 (`ai_timeout`).
+
+Env (AI service): `DJANGO_URL` (default `http://127.0.0.1:8000`), `RAG_RETRIEVE_K`=30, `RAG_TOP_N`=5, `RERANK_MODEL`, `RAG_SEARCH_TIMEOUT`=3 s, `RAG_WARMUP`=true (load the re-ranker at boot; requests never wait for it), `AI_DEADLINE_SECONDS`=22, `LLM_ATTEMPT_TIMEOUT_SECONDS`=10, `LLM_MAX_COMPLETION_TOKENS`=700, `GROQ_REASONING_EFFORT`=low, `GROQ_REWRITE_MODEL`, `REWRITE_TIMEOUT_SECONDS`=3, `INTERNAL_API_TOKEN`.
 
 ---
 

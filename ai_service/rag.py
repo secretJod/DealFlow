@@ -89,10 +89,21 @@ class Reranker:
                 self._failed = True
         return self._model
 
+    def _model_if_ready(self):
+        """Never block a request on a model load (boot warm-up can take ~90 s cold)."""
+        if self._model is not None or self._failed:
+            return self._model
+        if not self._lock.acquire(blocking=False):
+            return None  # warm-up in progress → use search order for now
+        try:
+            return self._load_locked()
+        finally:
+            self._lock.release()
+
     def rerank(self, query, items, top_n=TOP_N):
         if not items:
             return []
-        model = self._load()
+        model = self._model_if_ready()
         if model is None:
             return items[:top_n]
         scores = model.predict([(query, _doc_text(it)) for it in items])
@@ -152,4 +163,66 @@ def retrieve(query, filters=None, request_id=None, search=search_listings, ranke
         "candidates": len(candidates),
         "retrieve": round((t1 - t0) * 1000),
         "rerank": round((t2 - t1) * 1000),
+    }
+
+
+# --- Price filters from the query ("under 50000", "below 15k", "1.5 lakh") ------
+_AMOUNT = r"(?:₹|rs\.?|inr)?\s*(\d+(?:[.,]\d+)*)\s*(k|thousand|lakh|lac|l)?\b"
+_MAX_RE = re.compile(r"\b(?:under|below|less than|upto|up to|within|budget(?: of| is)?|<)\s*" + _AMOUNT, re.I)
+_MIN_RE = re.compile(r"\b(?:above|over|more than|at least|>)\s*" + _AMOUNT, re.I)
+
+
+def _to_rupees(num, unit):
+    value = float(num.replace(",", ""))
+    unit = (unit or "").lower()
+    if unit in ("k", "thousand"):
+        value *= 1_000
+    elif unit in ("lakh", "lac", "l"):
+        value *= 100_000
+    return int(value)
+
+
+def extract_price_filters(query):
+    """{'max_price': N, 'min_price': M} parsed from natural language; {} if none."""
+    out = {}
+    m = _MAX_RE.search(query or "")
+    if m:
+        out["max_price"] = _to_rupees(m.group(1), m.group(2))
+    m = _MIN_RE.search(query or "")
+    if m:
+        out["min_price"] = _to_rupees(m.group(1), m.group(2))
+    if "max_price" in out and "min_price" in out and out["min_price"] > out["max_price"]:
+        out.pop("min_price")
+    return {k: v for k, v in out.items() if v > 0}
+
+
+# --- Comparable-listing price stats for appraisals (#20 bot-test bug 4) -----------
+def price_stats(listings):
+    """Median and interquartile-ish range over comparable listings' prices."""
+    prices, ids = [], []
+    for it in listings:
+        try:
+            prices.append(float(it.get("price")))
+        except (TypeError, ValueError):
+            continue
+        ids.append(it.get("id"))
+    if not prices:
+        return None
+    prices.sort()
+    n = len(prices)
+
+    def q(p):  # linear-interpolated quantile
+        pos = (n - 1) * p
+        lo = int(pos)
+        hi = min(lo + 1, n - 1)
+        return prices[lo] + (prices[hi] - prices[lo]) * (pos - lo)
+
+    return {
+        "low": round(q(0.25)),
+        "mid": round(q(0.5)),
+        "high": round(q(0.75)),
+        "n": n,
+        "currency": "INR",
+        "comparable_ids": [i for i in ids if i is not None],
+        "source": "comparables",
     }
