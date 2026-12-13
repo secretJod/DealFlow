@@ -57,6 +57,7 @@ function ChatRoom() {
           sender: "bot",
           text:
             (err.response?.status === 401 ? "Please log in to chat with the assistant." : null) ||
+            err.response?.data?.reply || // friendly retry text on 502/503/504 (#75)
             err.response?.data?.error?.message ||
             err.response?.data?.detail ||
             "I'm having trouble connecting to my brain. Please make sure the backend is running!",
