@@ -19,6 +19,40 @@ class AIChatThrottle(UserRateThrottle):
     rate = os.getenv("AI_CHAT_RATE", "20/min")
 
 
+def _as_listing_id(value):
+    """Accept 50 or "50" (JSON from the AI may carry either); reject anything else."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
+def hydrate_cited_listings(cited_ids, request):
+    """Cards for the AI's cited ids, in citation order. Unknown/deleted ids and
+    duplicates are dropped: the last-line hallucination guard (ADR 0002)."""
+    ids = []
+    for raw in cited_ids or []:
+        lid = _as_listing_id(raw)
+        if lid is not None and lid not in ids:
+            ids.append(lid)
+    by_id = Listing.objects.in_bulk(ids)
+    cards = []
+    for lid in ids:
+        item = by_id.get(lid)
+        if item is None:
+            continue
+        image_url = None
+        if item.image:
+            url = item.image.url
+            image_url = url if url.startswith("http") else request.build_absolute_uri(url)
+        cards.append({"id": item.id, "title": item.title, "price": str(item.price),
+                      "image_url": image_url, "location": item.location, "category": item.category})
+    return cards
+
+
 class AIChatView(APIView):
     """Contract v2 (ADR 0002, #20). The AI service retrieves via /api/search itself,
     so no inventory is sent. Cited listings are hydrated here from the DB, which
@@ -64,24 +98,13 @@ class AIChatView(APIView):
                             status=response.status_code if response.status_code in (400, 502, 503, 504) else 502)
 
         ai = response.json()
-        cited = [i for i in ai.get("cited_listing_ids", []) if isinstance(i, int)]
-        by_id = {l.id: l for l in Listing.objects.filter(id__in=cited)}
-        listings = []
-        for lid in cited:
-            item = by_id.get(lid)
-            if item is None:
-                continue
-            listings.append({
-                "id": item.id,
-                "title": item.title,
-                "price": str(item.price),
-                "location": item.location,
-                "image_url": request.build_absolute_uri(item.image.url) if item.image else None,
-            })
+        listings = hydrate_cited_listings(ai.get("cited_listing_ids"), request)
         return Response({
             "conversation_id": ai.get("conversation_id", conversation_id),
             "intent": ai.get("intent"),
             "reply": ai.get("reply"),
+            # #73: the valid, existing cited ids (citation order) + their cards.
+            "cited_listing_ids": [card["id"] for card in listings],
             "listings": listings,
         })
 
