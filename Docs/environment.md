@@ -11,7 +11,7 @@ Secure by default: with no env vars set, the apps run in **production mode** (de
 | `DJANGO_ALLOWED_HOSTS` | e.g. `dealflow-api.onrender.com` | — | Comma-separated. `localhost,127.0.0.1` auto-added in debug. |
 | `CORS_ALLOWED_ORIGINS` | e.g. `https://dealflow.onrender.com` | — | Comma-separated origins. `http://localhost:5173,http://127.0.0.1:5173` auto-added in debug. Also used as `CSRF_TRUSTED_ORIGINS`. |
 | `DATABASE_URL` | Neon URL | local Postgres | |
-| `AI_CHAT_TIMEOUT_SECONDS` | `25` | `25` | How long Django waits for the AI service's `/v2/chat` (#74). On timeout, `/api/ai/chat/` returns 504 with a friendly `reply`. Invalid or ≤0 values fall back to 25. |
+| `AI_CHAT_TIMEOUT_SECONDS` | `25` | `25` | How long Django waits for the AI service's `/v2/chat` (#74). On timeout, `/api/ai/chat/` returns 504 with a friendly `reply`. Invalid or ≤0 values fall back to 25. **Keep it above the AI service's `AI_DEADLINE_SECONDS` (default 22) plus ~2 s**, so the AI's own deadline error arrives before Django gives up. |
 | `CLOUDINARY_CLOUD_NAME` / `_API_KEY` / `_API_SECRET` | required | optional | |
 
 When debug is off, secure cookies and `SECURE_PROXY_SSL_HEADER` (Render terminates TLS) are enabled.

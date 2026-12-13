@@ -110,7 +110,7 @@ JWT required. PATCH takes any subset of the writable fields. 200 (PUT/PATCH), 20
 ```
 | Status | Body |
 |---|---|
-| 200 | `{"conversation_id": "user:17", "intent": "product_search", "reply": "This Trek [listing:41] is ₹12,500 …", "cited_listing_ids": [41], "listings": [{"id": 41, "title": "…", "price": "12500.00", "image_url": "…", "location": "Pune", "category": "Bikes"}]}`. `cited_listing_ids` are the valid, existing ids the reply cites, in citation order (#73). |
+| 200 | `{"conversation_id": "user:17", "intent": "product_search", "reply": "This Trek [listing:41] is ₹12,500 …", "cited_listing_ids": [41], "listings": [{"id": 41, "title": "…", "price": "12500.00", "image_url": "…", "location": "Pune", "category": "Bikes"}], "price_estimate": null}`. `price_estimate` is `{low, mid, high, currency, n, comparable_ids, source}` for `selling_help`, otherwise `null`. `cited_listing_ids` are the valid, existing ids the reply cites, in citation order (#73). |
 | 400 | `{"error": {"code": "bad_request", …}}`: empty message |
 | 401 | not logged in (standard DRF `{"detail": …}`) |
 | 429 | rate limit exceeded (DRF `{"detail": …}`, `Retry-After` header) |

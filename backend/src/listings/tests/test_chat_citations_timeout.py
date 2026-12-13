@@ -64,6 +64,18 @@ class ChatCitationTests(APITestCase):
                                 "location": "Pune", "category": "Sports"})
 
 
+    @mock.patch("src.listings.views.requests.post")
+    def test_price_estimate_is_passed_through(self, post):
+        est = {"low": 30000, "mid": 35000, "high": 40000, "currency": "INR", "n": 4,
+               "comparable_ids": [self.a.id], "source": "comparables"}
+        post.return_value = ai_ok(intent="selling_help", price_estimate=est)
+        body = self.client.post(URL, {"message": "sell my macbook"}, format="json").json()
+        self.assertEqual(body["price_estimate"], est)
+        post.return_value = ai_ok()
+        body = self.client.post(URL, {"message": "bike"}, format="json").json()
+        self.assertIsNone(body["price_estimate"])
+
+
 class ChatTimeoutTests(APITestCase):
     def setUp(self):
         cache.clear()

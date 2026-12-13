@@ -140,6 +140,8 @@ class AIChatView(APIView):
             # #73: the valid, existing cited ids (citation order) + their cards.
             "cited_listing_ids": [card["id"] for card in listings],
             "listings": listings,
+            # selling_help: {low, mid, high, currency, n, comparable_ids, source} or null (#20)
+            "price_estimate": ai.get("price_estimate"),
         })
 
 # --- Rest of the views (Register, ListCreate, Detail, Profile) stay the same ---
