@@ -1,0 +1,102 @@
+{
+  "_doc": "Held-out intent phrases (v2), written after all router tuning and never used to tune it. This is the honest score. Never tune router.py against these: when you change the router, add new phrases to intent_labels.json instead.",
+  "target_accuracy": 0.9,
+  "examples": [
+    {
+      "text": "got any second-hand fridges?",
+      "intent": "product_search"
+    },
+    {
+      "text": "I'd love a cheap office chair",
+      "intent": "product_search"
+    },
+    {
+      "text": "show me Nike shoes size 9",
+      "intent": "product_search"
+    },
+    {
+      "text": "where can I find a good used sitar",
+      "intent": "product_search"
+    },
+    {
+      "text": "is there a PS4 controller listed",
+      "intent": "product_search"
+    },
+    {
+      "text": "I want to buy my son a bicycle",
+      "intent": "product_search"
+    },
+    {
+      "text": "any mixer grinders under 2000",
+      "intent": "product_search"
+    },
+    {
+      "text": "do you guys have dumbbells",
+      "intent": "product_search"
+    },
+    {
+      "text": "how much should I list my scooter for",
+      "intent": "selling_help"
+    },
+    {
+      "text": "want to sell my baby stroller",
+      "intent": "selling_help"
+    },
+    {
+      "text": "what's a fair asking price for a 3 year old iPad",
+      "intent": "selling_help"
+    },
+    {
+      "text": "I have an old DSLR, how much will it sell for",
+      "intent": "selling_help"
+    },
+    {
+      "text": "help me write a price for my microwave",
+      "intent": "selling_help"
+    },
+    {
+      "text": "can I post my sofa for sale here",
+      "intent": "selling_help"
+    },
+    {
+      "text": "how long until my parcel is delivered",
+      "intent": "policy_search"
+    },
+    {
+      "text": "is there a fee for returns",
+      "intent": "policy_search"
+    },
+    {
+      "text": "I received a damaged item",
+      "intent": "policy_search"
+    },
+    {
+      "text": "how do I get in touch with your team",
+      "intent": "policy_search"
+    },
+    {
+      "text": "do you do cash on delivery",
+      "intent": "policy_search"
+    },
+    {
+      "text": "refund still not received",
+      "intent": "policy_search"
+    },
+    {
+      "text": "thanks a lot",
+      "intent": null
+    },
+    {
+      "text": "recommend a movie",
+      "intent": null
+    },
+    {
+      "text": "what time is it",
+      "intent": null
+    },
+    {
+      "text": "translate hello to Hindi",
+      "intent": null
+    }
+  ]
+}
