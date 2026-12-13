@@ -1,3 +1,4 @@
+import logging
 import requests
 import os
 import uuid
@@ -17,6 +18,39 @@ class AIChatThrottle(UserRateThrottle):
     """ADR 0002: per-user chat rate limit (each turn costs LLM tokens)."""
     scope = "ai_chat"
     rate = os.getenv("AI_CHAT_RATE", "20/min")
+
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_AI_CHAT_TIMEOUT_SECONDS = 25.0
+# #74: what the chat bubble shows when the AI can't answer (the UI renders `reply`).
+FRIENDLY_AI_REPLIES = {
+    "ai_timeout": "Sorry, I'm taking longer than usual to think. Please try again in a moment.",
+    "ai_unavailable": "Sorry, the assistant is temporarily unavailable. Please try again shortly.",
+    "retrieval_failed": "Sorry, I couldn't search the listings just now. Please try again shortly.",
+}
+
+
+def ai_chat_timeout_seconds():
+    """AI_CHAT_TIMEOUT_SECONDS (default 25). Invalid or non-positive values fall back to the default."""
+    raw = os.getenv("AI_CHAT_TIMEOUT_SECONDS")
+    try:
+        value = float(raw) if raw else DEFAULT_AI_CHAT_TIMEOUT_SECONDS
+    except ValueError:
+        value = DEFAULT_AI_CHAT_TIMEOUT_SECONDS
+    return value if value > 0 else DEFAULT_AI_CHAT_TIMEOUT_SECONDS
+
+
+def ai_error_response(code, message, http_status, request_id):
+    """Keeps the ADR 0002 error object and adds a human-friendly `reply` for the chat UI."""
+    retryable = http_status in (502, 503, 504)
+    reply = FRIENDLY_AI_REPLIES.get(code) or (
+        FRIENDLY_AI_REPLIES["ai_unavailable"] if retryable else "Sorry, I couldn't process that message."
+    )
+    return Response({"reply": reply,
+                     "error": {"code": code, "message": message, "request_id": request_id,
+                               "retryable": retryable}},
+                    status=http_status)
 
 
 def _as_listing_id(value):
@@ -79,23 +113,23 @@ class AIChatView(APIView):
             headers["Authorization"] = f"Bearer {os.getenv('INTERNAL_API_TOKEN')}"
         payload = {"user_id": user_id, "conversation_id": conversation_id, "message": user_message}
 
+        timeout = ai_chat_timeout_seconds()
         try:
-            response = requests.post(f"{base}/v2/chat", json=payload, headers=headers, timeout=25)
+            response = requests.post(f"{base}/v2/chat", json=payload, headers=headers, timeout=timeout)
         except requests.Timeout:
-            return Response({"error": {"code": "ai_timeout", "message": "The AI took too long.", "request_id": request_id}},
-                            status=status.HTTP_504_GATEWAY_TIMEOUT)
-        except requests.RequestException:
-            return Response({"error": {"code": "ai_unavailable", "message": "The AI service is unavailable.", "request_id": request_id}},
-                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            logger.warning("[%s] AI service timed out after %ss", request_id, timeout)
+            return ai_error_response("ai_timeout", "The AI took too long to respond.", 504, request_id)
+        except requests.RequestException as exc:
+            logger.warning("[%s] AI service unreachable: %s", request_id, exc)
+            return ai_error_response("ai_unavailable", "The AI service is unavailable.", 503, request_id)
         if response.status_code != 200:
             try:
                 err = response.json().get("error") or {}
             except ValueError:
                 err = {}
-            return Response({"error": {"code": err.get("code", "ai_unavailable"),
-                                       "message": err.get("message", "The AI service failed."),
-                                       "request_id": request_id}},
-                            status=response.status_code if response.status_code in (400, 502, 503, 504) else 502)
+            code = response.status_code if response.status_code in (400, 502, 503, 504) else 502
+            return ai_error_response(err.get("code", "ai_unavailable"),
+                                     err.get("message", "The AI service failed."), code, request_id)
 
         ai = response.json()
         listings = hydrate_cited_listings(ai.get("cited_listing_ids"), request)
