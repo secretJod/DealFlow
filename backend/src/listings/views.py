@@ -84,12 +84,15 @@ class ListingListCreateAPIView(generics.ListCreateAPIView):
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)
 
+from .permissions import IsOwnerOrReadOnly  # noqa: E402  (#82)
+
+
 class ListingDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
     queryset = Listing.objects.all()
     serializer_class = ListingSerializer
     def get_permissions(self):
         if self.request.method in ['PUT', 'PATCH', 'DELETE']:
-            return [permissions.IsAuthenticated()]
+            return [permissions.IsAuthenticated(), IsOwnerOrReadOnly()]  # #82
         return [permissions.AllowAny()]
 
 class UserProfileView(generics.ListAPIView):
