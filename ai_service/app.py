@@ -67,6 +67,14 @@ def _error(code, message, http, request_id):
     return jsonify({"error": {"code": code, "message": message, "request_id": request_id}}), http
 
 
+@app.route("/health", methods=["GET"])
+def health():
+    """Liveness for the Render health check (#86). Never blocks on model loading."""
+    r = rag.reranker
+    state = "ready" if r._model is not None else ("failed" if r._failed else "loading")
+    return jsonify({"status": "ok", "reranker": state}), 200
+
+
 @app.route("/v2/chat", methods=["POST"])
 def chat_v2():
     """Contract v2 (ADR 0002). Body: {user_id, conversation_id, message, history?, request_id?}."""

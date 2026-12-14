@@ -258,3 +258,16 @@ def test_reranker_never_blocks_while_model_is_loading():
         assert [x["id"] for x in out[0]] == [0, 1, 2, 3, 4]
     finally:
         r._lock.release()
+
+
+def test_health_reports_reranker_state(monkeypatch):
+    client = app_module.app.test_client()
+    monkeypatch.setattr(rag.reranker, "_model", None)
+    monkeypatch.setattr(rag.reranker, "_failed", False)
+    assert client.get("/health").get_json() == {"status": "ok", "reranker": "loading"}
+    monkeypatch.setattr(rag.reranker, "_model", object())
+    r = client.get("/health")
+    assert r.status_code == 200 and r.get_json()["reranker"] == "ready"
+    monkeypatch.setattr(rag.reranker, "_model", None)
+    monkeypatch.setattr(rag.reranker, "_failed", True)
+    assert client.get("/health").get_json()["reranker"] == "failed"
