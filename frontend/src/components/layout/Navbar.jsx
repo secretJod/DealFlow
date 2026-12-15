@@ -106,16 +106,20 @@ function Navbar({ onOpenAssistant }) {
         </div>
 
         <div className="ml-auto flex items-center gap-1 sm:gap-2">
-          <Button variant="ghost" size="sm" onClick={onOpenAssistant} className="hidden sm:inline-flex">
-            <Icon name="sparkles" size={16} className="text-brand-600 dark:text-brand-400" />
-            Ask AI
-          </Button>
+          <div className="hidden sm:block">
+            <Button variant="ghost" size="sm" onClick={onOpenAssistant}>
+              <Icon name="sparkles" size={16} className="text-brand-600 dark:text-brand-400" />
+              Ask AI
+            </Button>
+          </div>
           <ThemeToggle />
           {isAuthenticated ? (
             <>
-              <Button to="/sell" size="sm" className="hidden sm:inline-flex">
-                <Icon name="plus" size={16} /> Sell
-              </Button>
+              <div className="hidden sm:block">
+                <Button to="/sell" size="sm">
+                  <Icon name="plus" size={16} /> Sell
+                </Button>
+              </div>
               <div className="hidden md:block"><UserMenu /></div>
             </>
           ) : (
