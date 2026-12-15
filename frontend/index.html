@@ -4,7 +4,16 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>vite-project</title>
+    <meta name="description" content="DealFlow: buy and sell locally, with an AI assistant that finds deals and suggests fair prices." />
+    <meta name="theme-color" content="#4f46e5" />
+    <title>DealFlow · Buy and sell locally</title>
+    <script>
+      try {
+        var t = localStorage.getItem("df-theme");
+        if (t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches))
+          document.documentElement.classList.add("dark");
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

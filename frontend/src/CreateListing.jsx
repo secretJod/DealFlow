@@ -32,7 +32,7 @@ function CreateListing() {
     }
 
     try {
-      const res = await api.post(
+      await api.post(
         "/api/listings/",
         data,
         {
@@ -62,8 +62,8 @@ function CreateListing() {
   };
 
   return (
-    <div className="max-w-2xl mx-auto p-6 bg-white shadow-lg mt-10 rounded-lg">
-      <h2 className="text-3xl font-bold mb-6 text-teal-900 text-center">
+    <div className="max-w-2xl mx-auto p-6 bg-surface shadow-lg mt-10 rounded-lg">
+      <h2 className="text-3xl font-bold mb-6 text-brand-600 text-center">
         Post Your Ad
       </h2>
 
@@ -73,7 +73,7 @@ function CreateListing() {
           <label className="block text-sm font-semibold mb-1">Ad Title</label>
           <input
             type="text"
-            className="w-full border p-2 rounded focus:border-teal-900 outline-none"
+            className="w-full border p-2 rounded focus:border-brand-600 outline-none"
             onChange={(e) =>
               setFormData({ ...formData, title: e.target.value })
             }
@@ -86,7 +86,7 @@ function CreateListing() {
           <label className="block text-sm font-semibold mb-1">Price (₹)</label>
           <input
             type="number"
-            className="w-full border p-2 rounded focus:border-teal-900 outline-none"
+            className="w-full border p-2 rounded focus:border-brand-600 outline-none"
             onChange={(e) =>
               setFormData({ ...formData, price: e.target.value })
             }
@@ -98,7 +98,7 @@ function CreateListing() {
         <div>
           <label className="block text-sm font-semibold mb-1">Category</label>
           <select
-            className="w-full border p-2 rounded focus:border-teal-900 outline-none bg-white"
+            className="w-full border p-2 rounded focus:border-brand-600 outline-none bg-surface"
             value={formData.category}
             onChange={(e) =>
               setFormData({ ...formData, category: e.target.value })
@@ -118,7 +118,7 @@ function CreateListing() {
             Description
           </label>
           <textarea
-            className="w-full border p-2 rounded h-32 focus:border-teal-900 outline-none"
+            className="w-full border p-2 rounded h-32 focus:border-brand-600 outline-none"
             onChange={(e) =>
               setFormData({ ...formData, description: e.target.value })
             }
@@ -131,7 +131,7 @@ function CreateListing() {
           <label className="block text-sm font-semibold mb-1">Location</label>
           <input
             type="text"
-            className="w-full border p-2 rounded focus:border-teal-900 outline-none"
+            className="w-full border p-2 rounded focus:border-brand-600 outline-none"
             onChange={(e) =>
               setFormData({ ...formData, location: e.target.value })
             }
@@ -147,7 +147,7 @@ function CreateListing() {
           <input
             type="file"
             accept="image/*"
-            className="w-full border p-2 rounded bg-gray-50 cursor-pointer"
+            className="w-full border p-2 rounded bg-surface-2 cursor-pointer"
             onChange={(e) => setImage(e.target.files[0])}
             required
           />
@@ -156,7 +156,7 @@ function CreateListing() {
         {/* Submit Button */}
         <button
           type="submit"
-          className="bg-teal-900 text-white p-4 rounded-lg font-bold text-lg hover:bg-teal-800 transition-all"
+          className="bg-brand-600 text-white p-4 rounded-lg font-bold text-lg hover:bg-brand-700 transition-all"
         >
           Post Now
         </button>

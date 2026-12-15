@@ -22,12 +22,12 @@ function Home() {
     const body = `Hi ${item.owner}, I saw your ad for "${item.title}" on DealFlow and I'd like to buy it for ₹${item.price}. Is it still available?`;
 
     // This opens the user's default email app (Gmail/Outlook/etc.)
-    window.location.href = `mailto:${item.seller_email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    window.location.assign(`mailto:${item.seller_email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`);
   };
 
   return (
     <div className="p-6 max-w-6xl mx-auto">
-      <h1 className="text-3xl font-bold mb-6 text-teal-900">
+      <h1 className="text-3xl font-bold mb-6 text-brand-600">
         Fresh Recommendations
       </h1>
 
@@ -35,10 +35,10 @@ function Home() {
         {listings.map((item) => (
           <div
             key={item.id}
-            className="border rounded-lg overflow-hidden shadow-lg bg-white hover:shadow-xl transition-shadow"
+            className="border rounded-lg overflow-hidden shadow-lg bg-surface hover:shadow-xl transition-shadow"
           >
             {/* Image Section */}
-            <div className="h-48 overflow-hidden bg-gray-200">
+            <div className="h-48 overflow-hidden bg-surface-2">
               {item.image ? (
                 <img
                   src={mediaUrl(item.image)}
@@ -46,7 +46,7 @@ function Home() {
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-gray-400">
+                <div className="w-full h-full flex items-center justify-center text-muted">
                   No Image
                 </div>
               )}
@@ -55,11 +55,11 @@ function Home() {
             {/* Details Section */}
             <div className="p-4">
               <h2 className="font-bold text-xl mb-1 truncate">{item.title}</h2>
-              <p className="text-2xl font-bold text-teal-900 mb-2">
+              <p className="text-2xl font-bold text-brand-600 mb-2">
                 ₹ {item.price}
               </p>
 
-              <div className="flex justify-between text-gray-500 text-sm mb-4">
+              <div className="flex justify-between text-muted text-sm mb-4">
                 <span>📍 {item.location}</span>
                 <span>👤 {item.owner}</span>
               </div>
@@ -67,7 +67,7 @@ function Home() {
               {/* THE BUY BUTTON */}
               <button
                 onClick={() => handleBuy(item)}
-                className="w-full bg-teal-900 text-white font-bold py-2 rounded hover:bg-teal-700 transition-colors"
+                className="w-full bg-brand-600 text-white font-bold py-2 rounded hover:bg-brand-700 transition-colors"
               >
                 Buy Now / Contact
               </button>

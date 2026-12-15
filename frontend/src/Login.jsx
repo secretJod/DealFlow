@@ -43,8 +43,8 @@ function Login({ setToken }) {
   };
 
   return (
-    <div className="max-w-md mx-auto mt-10 p-6 bg-white shadow-lg rounded">
-      <h2 className="text-2xl font-bold mb-4 text-teal-900">Login Test</h2>
+    <div className="max-w-md mx-auto mt-10 p-6 bg-surface shadow-lg rounded">
+      <h2 className="text-2xl font-bold mb-4 text-brand-600">Login Test</h2>
       <form onSubmit={handleLogin} className="flex flex-col gap-4">
         <input
           type="text"
@@ -60,7 +60,7 @@ function Login({ setToken }) {
         />
         <button
           type="submit"
-          className="bg-teal-900 text-white p-2 rounded font-bold"
+          className="bg-brand-600 text-white p-2 rounded font-bold"
         >
           Login (Debug Mode)
         </button>
