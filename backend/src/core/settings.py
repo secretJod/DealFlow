@@ -62,6 +62,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'src.core.middleware.RequestIDMiddleware',  # X-Request-ID + JSON access log (#79)
     'whitenoise.middleware.WhiteNoiseMiddleware',  # For static files in prod
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -70,6 +71,25 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
+
+# --- LOGGING (#79): JSON lines to stdout in production, readable text in dev ---
+LOG_FORMAT = os.environ.get('LOG_FORMAT', 'text' if DEBUG else 'json')
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'filters': {'request_id': {'()': 'src.core.logging.RequestIdFilter'}},
+    'formatters': {
+        'json': {'()': 'src.core.logging.JsonFormatter'},
+        'text': {'format': '%(asctime)s %(levelname)s [%(request_id)s] %(name)s: %(message)s'},
+    },
+    'handlers': {
+        'stdout': {'class': 'logging.StreamHandler', 'filters': ['request_id'], 'formatter': LOG_FORMAT},
+    },
+    'root': {'handlers': ['stdout'], 'level': os.environ.get('LOG_LEVEL', 'INFO')},
+    'loggers': {
+        'django.server': {'level': 'WARNING'},  # the access middleware replaces it
+    },
+}
 
 TEMPLATES = [
     {
