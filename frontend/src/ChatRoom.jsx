@@ -48,7 +48,7 @@ function ChatRoom() {
             "I processed that, but had no specific answer.",
         },
       ]);
-    } catch (err) {
+    } catch {
       setMessages((prev) => [
         ...prev,
         {
@@ -63,16 +63,16 @@ function ChatRoom() {
 
   return (
     <div className="max-w-4xl mx-auto mt-10 p-4">
-      <div className="bg-white rounded-2xl shadow-xl overflow-hidden flex flex-col h-[75vh] border border-gray-200">
+      <div className="bg-surface rounded-2xl shadow-xl overflow-hidden flex flex-col h-[75vh] border border-border">
         {/* Chat Header */}
-        <div className="bg-teal-900 p-5 text-white flex justify-between items-center">
+        <div className="bg-brand-600 p-5 text-white flex justify-between items-center">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-teal-700 rounded-full flex items-center justify-center text-xl">
+            <div className="w-10 h-10 bg-brand-700 rounded-full flex items-center justify-center text-xl">
               🤖
             </div>
             <div>
               <h2 className="font-bold text-lg">Intelligent Assistant</h2>
-              <p className="text-xs text-teal-200">Online | Powered by AI</p>
+              <p className="text-xs text-brand-200">Online | Powered by AI</p>
             </div>
           </div>
         </div>
@@ -80,7 +80,7 @@ function ChatRoom() {
         {/* Messages Container */}
         <div
           ref={scrollRef}
-          className="flex-1 overflow-y-auto p-6 space-y-4 bg-slate-50 scroll-smooth"
+          className="flex-1 overflow-y-auto p-6 space-y-4 bg-surface-2 scroll-smooth"
         >
           {messages.map((msg, index) => {
             // --- 2. LOGIC TO PROCESS IMAGE ---
@@ -98,8 +98,8 @@ function ChatRoom() {
                 <div
                   className={`max-w-[75%] p-4 rounded-2xl shadow-sm text-sm ${
                     msg.sender === "user"
-                      ? "bg-teal-900 text-white rounded-tr-none"
-                      : "bg-white text-gray-800 border border-gray-100 rounded-tl-none"
+                      ? "bg-brand-600 text-white rounded-tr-none"
+                      : "bg-surface text-fg border border-border rounded-tl-none"
                   }`}
                 >
                   {/* Render Image if URL exists */}
@@ -107,7 +107,7 @@ function ChatRoom() {
                     <img
                       src={imageUrl}
                       alt="DealFlow Product"
-                      className="w-full h-auto max-h-60 object-cover rounded-lg mb-2 shadow-sm border border-gray-100"
+                      className="w-full h-auto max-h-60 object-cover rounded-lg mb-2 shadow-sm border border-border"
                       onError={(e) => (e.target.style.display = "none")}
                     />
                   )}
@@ -121,7 +121,7 @@ function ChatRoom() {
           {/* Typing Indicator */}
           {loading && (
             <div className="flex justify-start">
-              <div className="bg-white border border-gray-100 p-4 rounded-2xl rounded-tl-none shadow-sm">
+              <div className="bg-surface border border-border p-4 rounded-2xl rounded-tl-none shadow-sm">
                 <div className="flex gap-1">
                   <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce"></span>
                   <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce [animation-delay:0.2s]"></span>
@@ -133,10 +133,10 @@ function ChatRoom() {
         </div>
 
         {/* Input Bar */}
-        <div className="p-4 bg-white border-t flex gap-3">
+        <div className="p-4 bg-surface border-t flex gap-3">
           <input
             type="text"
-            className="flex-1 bg-gray-100 rounded-full px-6 py-3 outline-none focus:ring-2 focus:ring-teal-900 transition-all"
+            className="flex-1 bg-surface-2 rounded-full px-6 py-3 outline-none focus:ring-2 focus:ring-brand-600 transition-all"
             placeholder={loading ? "Thinking..." : "Type your message..."}
             value={input}
             disabled={loading}
@@ -146,7 +146,7 @@ function ChatRoom() {
           <button
             onClick={handleSend}
             disabled={loading}
-            className={`${loading ? "bg-gray-400" : "bg-teal-900 hover:bg-teal-800"} text-white w-12 h-12 rounded-full flex items-center justify-center shadow-md transition-all active:scale-95`}
+            className={`${loading ? "bg-gray-400" : "bg-brand-600 hover:bg-brand-700"} text-white w-12 h-12 rounded-full flex items-center justify-center shadow-md transition-all active:scale-95`}
           >
             {loading ? "..." : "➤"}
           </button>

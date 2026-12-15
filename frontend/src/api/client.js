@@ -7,6 +7,6 @@ const api = axios.create({ baseURL: API_URL });
 
 // Resolve media paths returned by Django (e.g. "/media/x.jpg") to absolute URLs.
 export const mediaUrl = (path) =>
-  !path ? "" : /^https?:\/\//.test(path) ? path : `${API_URL}${path}`;
+  !path ? "" : /^(https?:|data:|blob:)/.test(path) ? path : `${API_URL}${path}`;
 
 export default api;

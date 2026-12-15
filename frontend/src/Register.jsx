@@ -16,14 +16,14 @@ function Register() {
       });
       alert("Registration successful! Now please login.");
       navigate("/login"); // Send them to login page after success
-    } catch (err) {
+    } catch {
       alert("Registration failed. User might already exist.");
     }
   };
 
   return (
-    <div className="max-w-md mx-auto mt-20 p-8 bg-white shadow-xl rounded-lg">
-      <h2 className="text-3xl font-bold text-teal-900 mb-6">Join DealFlow</h2>
+    <div className="max-w-md mx-auto mt-20 p-8 bg-surface shadow-xl rounded-lg">
+      <h2 className="text-3xl font-bold text-brand-600 mb-6">Join DealFlow</h2>
       <form onSubmit={handleRegister} className="flex flex-col gap-4">
         <input
           type="text"
@@ -41,7 +41,7 @@ function Register() {
         />
         <button
           type="submit"
-          className="bg-teal-900 text-white p-3 rounded-full font-bold hover:bg-teal-800"
+          className="bg-brand-600 text-white p-3 rounded-full font-bold hover:bg-brand-700"
         >
           Register
         </button>
