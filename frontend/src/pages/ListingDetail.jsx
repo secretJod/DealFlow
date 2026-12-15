@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { getListing, errorMessage } from "../api/listings";
 import { mediaUrl } from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import { useAssistant } from "../context/AssistantContext";
 import { formatPrice, timeAgo } from "../lib/format";
 import { Badge, Button, Card, EmptyState, Icon, Skeleton } from "../components/ui";
 import ConfirmDelete from "../components/ConfirmDelete";
@@ -11,6 +12,7 @@ function ListingDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { username } = useAuth();
+  const { openAssistant } = useAssistant();
   const [state, setState] = useState({ status: "loading", listing: null, error: "" });
   const [confirming, setConfirming] = useState(false);
 
@@ -108,6 +110,11 @@ function ListingDetail() {
                 </Button>
               ) : (
                 <p className="text-sm text-muted">The seller hasn't shared contact details.</p>
+              )}
+              {!isOwner && (
+                <Button variant="secondary" className="w-full" onClick={() => openAssistant(`Is "${l.title}" at ${formatPrice(l.price)} in ${l.location || "my city"} a fair price? Show me similar listings.`)}>
+                  <Icon name="sparkles" size={16} className="text-brand-600 dark:text-brand-400" /> Ask AI about this listing
+                </Button>
               )}
             </div>
           </Card>
