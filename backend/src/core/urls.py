@@ -26,8 +26,19 @@ from rest_framework_simplejwt.views import(
 )
 
 
+# Auth endpoints with rate limits + password validation (#78). Listed first so
+# they win over the plain views below (first match wins).
+from src.core.auth_views import (  # noqa: E402
+    SecureRegisterView, ThrottledTokenObtainPairView, ThrottledTokenRefreshView,
+)
 
-urlpatterns = [
+_hardened_auth = [
+    path('api/token/', ThrottledTokenObtainPairView.as_view(), name='token_obtain_pair'),
+    path('api/token/refresh/', ThrottledTokenRefreshView.as_view(), name='token_refresh'),
+    path('api/register/', SecureRegisterView.as_view(), name='auth_register'),
+]
+
+urlpatterns = _hardened_auth + [
     path('admin/', admin.site.urls),
     path('api/',include('src.listings.urls')),
     path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
