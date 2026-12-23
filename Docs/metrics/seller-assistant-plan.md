@@ -5,20 +5,21 @@
 
 ## 1. Questions this answers
 1. How long does a seller wait for a proposal (p50/p95), and **which stage** is slow?
-2. What does **one proposal cost** us (web search + LLM), and what does one *listing* cost when sellers retry up to 3 times?
+2. What does **one proposal cost** us (Tavily credits + LLM tokens), what does one *listing* cost when sellers retry up to 3 times, and how long does the 1,000 free Tavily credits/month last?
 3. Are the proposed prices any good? (Accuracy matters as much as speed; a fast, wrong price is worse than none.)
 
 ## 2. What the code must expose (needed from Architect/Backend)
-Every research response must include the `usage` block from the [feature doc §5.2](../features/ai-seller-assistant.md#52-research-and-proposals-path-b):
+Every research result includes the `usage` block defined in [ADR 0003 §5](../adr/0003-ai-seller-assistant.md) (already implemented in PR #126):
 
 | Field | Meaning |
 |---|---|
 | `latency_ms.comparables` | pgvector/hybrid comparables query |
-| `latency_ms.web` | all Brave/Google calls (wall-clock, including retries) |
+| `latency_ms.web` | all Tavily calls (wall-clock, including retries) |
 | `latency_ms.model` | price-model inference (0 until #24/#25) |
 | `latency_ms.llm` | Groq summarise/explain call |
 | `latency_ms.total` | node entry → response |
-| `web_queries` | number of search-API calls made |
+| `web_queries` | Tavily calls made (= credits at `basic` depth) |
+| `web_skipped` | why web search was skipped: comparables were enough, cache hit, monthly cap reached, or provider `none` |
 | `prompt_tokens`, `completion_tokens` | from Groq `usage` |
 
 The same fields also go into the JSON log line (#79) with `request_id`, so production can be measured without a client.
@@ -35,7 +36,9 @@ Targets are **proposed** starting points. They get confirmed against the first m
 |---|---|---|
 | Proposal latency p50 / p95 | k6, 1 VU, 30 calls, cold cache excluded (warm-up 3 calls) | p95 ≤ **8 s** |
 | Stage breakdown p50 / p95 | from `usage.latency_ms.*` | the slowest stage gets named in the results |
-| Web queries per proposal | `usage.web_queries` | ≤ 3 |
+| Tavily credits per proposal | `usage.web_queries` × (1 basic / 2 advanced) | ≤ 2 (hard cap in code) |
+| Web-skip rate | share of proposals with `web_skipped` set, by reason | track. A higher rate means less spend |
+| Monthly headroom | `/api/internal/search-usage/` `used` vs `SEARCH_MONTHLY_LIMIT` (900) | proposals/month supported ≈ 900 ÷ mean credits per proposal |
 | Tokens per proposal | prompt + completion | track (no target until first run) |
 | **Cost per proposal** | formula §5 | track. The **cost per listing at 3 tries** is the number the client sees |
 | Price accuracy | MAPE of `suggested_price` vs reference; % of references inside `range` | MAPE ≤ 20%, coverage ≥ 70% |
@@ -44,17 +47,17 @@ Targets are **proposed** starting points. They get confirmed against the first m
 
 ## 5. Cost formula
 ```
-cost_per_proposal = web_queries × PRICE_PER_SEARCH_QUERY
-                  + prompt_tokens     × PRICE_PER_INPUT_TOKEN(GROQ_MODEL)
-                  + completion_tokens × PRICE_PER_OUTPUT_TOKEN(GROQ_MODEL)
-cost_per_listing_worst_case = 3 × cost_per_proposal
-cost_per_listing_expected   = mean(tries per listing) × cost_per_proposal   # from prod logs
+tavily_credits_per_proposal = web_queries × (1 if TAVILY_SEARCH_DEPTH=basic else 2)     # 0 when skipped
+llm_cost_per_proposal       = prompt_tokens × PRICE_IN(GROQ_MODEL) + completion_tokens × PRICE_OUT(GROQ_MODEL)
+cost_per_listing_worst_case = 3 attempts × (2 credits + llm_cost)      # = 6 Tavily credits
+proposals_per_month_free    = SEARCH_MONTHLY_LIMIT (900) ÷ mean(tavily_credits_per_proposal)
 ```
-Unit prices are **not hard-coded here**, because they change and depend on the plan the client buys. At measurement time, the current values from the Brave Search API pricing page and Groq's pricing for the configured `GROQ_MODEL` get recorded in the results file, with the date. Free-tier quotas are noted separately: they cap volume, they don't make it free. Choosing a paid search plan is a **client (money) decision**.
+- **Tavily:** 1,000 free credits/month with no card (client decision 2026-12-23); `basic` = 1 credit, `advanced` = 2. While we stay under the 900 cap, the **cash cost of web search is ₹0**, so what we measure is credits used and how long the quota lasts. Going above the free tier would be a **client (money) decision**.
+- **Groq:** the unit prices for the configured `GROQ_MODEL` get recorded in the results file on the day of measurement, from Groq's pricing page. They aren't hard-coded here because they change.
 
 ## 6. How to run (once the endpoints exist)
 ```bash
-# Stack: scripts/dev.sh (#56) or docker compose, with GROQ_API_KEY and BRAVE_SEARCH_API_KEY exported
+# Stack: scripts/dev.sh (#56) or docker compose, with GROQ_API_KEY and TAVILY_API_KEY exported (SEARCH_PROVIDER=tavily)
 cd backend && python manage.py seed_listings --reset && python manage.py backfill_embeddings && cd ..
 # 1. Latency + usage: sequential, so web/LLM rate limits don't skew p95
 k6 run -e BASE_URL=http://127.0.0.1:8000 -e TOKEN=$JWT -e ITER=30 \
@@ -66,6 +69,7 @@ python Docs/metrics/scripts/seller_eval.py --base-url http://127.0.0.1:8000 --to
 The scripts (`seller_research.js`, `seller_eval.py`, `seller_queries.json`) get added in a follow-up PR once the research endpoint's real shape is merged, so they aren't written against a contract that might still change.
 
 ## 7. Guardrails while measuring
-- Use a **separate search API key / quota** for benchmarks if the client provides one, so a benchmark can't use up the production quota.
-- 30 proposals per run, at most 2 runs per PR. Each run's search and token spend is recorded in the results file.
+- One run = 30 proposals ≤ **60 Tavily credits** worst case (6% of the free month). At most 2 runs per PR. Credits used are recorded from `/api/internal/search-usage/` before and after.
+- If the client provides a separate Tavily key for benchmarks, use it so benchmark runs never use up production's 900 cap.
+- Also run once with `SEARCH_PROVIDER=none`, so the comparables-only fallback gets its own latency and accuracy numbers.
 - Never put real seller phone numbers in the test set. The Ad Builder contact fields use `+919999999999`-style test numbers.
