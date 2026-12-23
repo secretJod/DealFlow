@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { createListing, getListing, updateListing, errorMessage, CATEGORIES, CITIES } from "../api/listings";
+import { CONDITIONS, normalizePhone } from "../api/seller";
 import { mediaUrl } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { formatPrice } from "../lib/format";
 import { cn } from "../lib/cn";
 import { Button, Card, EmptyState, Icon, Input, Select, Skeleton, Textarea, useToast } from "../components/ui";
 
-const STEPS = ["Details", "Price & location", "Photo", "Review"];
+const STEPS = ["Details", "Price & contact", "Photo", "Review"];
 const MAX_IMAGE_MB = 5;
-const EMPTY = { title: "", category: "", description: "", price: "", location: "" };
+const EMPTY = { title: "", category: "", condition: "", description: "", price: "", location: "", phone: "", whatsapp: "", contact_consent: false, whatsapp_same: true };
 
 function validate(step, v) {
   const e = {};
@@ -17,6 +18,7 @@ function validate(step, v) {
     if (v.title.trim().length < 3) e.title = "Give your listing a title (at least 3 characters).";
     else if (v.title.length > 200) e.title = "Keep the title under 200 characters.";
     if (!v.category) e.category = "Pick a category.";
+    if (!v.condition) e.condition = "Pick the item's condition.";
     if (v.description.trim().length < 10) e.description = "Describe the item in a sentence or two (10+ characters).";
   }
   if (step === 1) {
@@ -24,6 +26,11 @@ function validate(step, v) {
     if (v.price === "" || !Number.isFinite(p) || p <= 0) e.price = "Enter a price greater than 0.";
     else if (p > 100000000) e.price = "That price looks too high.";
     if (v.location.trim().length < 2) e.location = "Enter the city where buyers can pick it up.";
+    if (v.contact_consent) {
+      const keepExisting = v.has_existing_phone && !v.phone.trim(); // editing: blank keeps the saved number
+      if (!keepExisting && !normalizePhone(v.phone)) e.phone = "Enter a 10-digit Indian mobile number.";
+      if (!v.whatsapp_same && v.whatsapp && !normalizePhone(v.whatsapp)) e.whatsapp = "Enter a valid WhatsApp number, or leave it blank.";
+    }
   }
   return e;
 }
@@ -52,7 +59,7 @@ function ListingForm() {
     getListing(id, { signal: controller.signal })
       .then((l) => {
         if (username && l.owner && l.owner !== username) return setLoad("forbidden");
-        setValues({ title: l.title || "", category: l.category || "", description: l.description || "", price: String(Number(l.price) || ""), location: l.location || "" });
+        setValues({ ...EMPTY, title: l.title || "", category: l.category || "", condition: l.condition || "", description: l.description || "", price: String(Number(l.price) || ""), location: l.location || "", contact_consent: Boolean(l.has_phone), has_existing_phone: Boolean(l.has_phone) });
         setPreview(l.image_url || l.image ? mediaUrl(l.image_url || l.image) : "");
         setLoad("ready");
       })
@@ -96,7 +103,18 @@ function ListingForm() {
       }
     }
     setSubmitting(true);
-    const fields = { ...values, title: values.title.trim(), location: values.location.trim(), ...(image ? { image } : {}) };
+    // eslint-disable-next-line no-unused-vars
+    const { whatsapp_same, contact_consent, phone, whatsapp, condition, has_existing_phone, ...core } = values;
+    const phoneE164 = contact_consent ? normalizePhone(phone) : null;
+    const fields = {
+      ...core,
+      title: core.title.trim(),
+      location: core.location.trim(),
+      condition,
+      contact_consent: contact_consent ? "true" : "false",
+      ...(phoneE164 ? { phone: phoneE164, whatsapp: whatsapp_same ? phoneE164 : normalizePhone(whatsapp) || "" } : {}),
+      ...(image ? { image } : {}),
+    };
     try {
       const saved = isEdit ? await updateListing(id, fields) : await createListing(fields);
       toast.success(isEdit ? "Your changes are saved." : "Your listing is live!");
@@ -154,6 +172,10 @@ function ListingForm() {
                 <option value="">Choose a category</option>
                 {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
               </Select>
+              <Select label="Condition" required value={values.condition} onChange={set("condition")} error={errors.condition}>
+                <option value="">Choose condition</option>
+                {CONDITIONS.map((c) => <option key={c} value={c}>{c}</option>)}
+              </Select>
               <Textarea label="Description" required rows={5} value={values.description} onChange={set("description")} error={errors.description} hint="Condition, age, what's included, reason for selling." />
             </>
           )}
@@ -163,6 +185,25 @@ function ListingForm() {
               <Input label="Price (₹)" required type="number" inputMode="decimal" min="1" step="1" value={values.price} onChange={set("price")} error={errors.price} leading={<span className="text-sm font-semibold">₹</span>} hint={values.price ? formatPrice(values.price) : "Not sure? Ask the AI assistant for a fair price."} />
               <Input label="City" required list="form-cities" value={values.location} onChange={set("location")} error={errors.location} leading={<Icon name="pin" size={16} />} placeholder="e.g. Pune" />
               <datalist id="form-cities">{CITIES.map((c) => <option key={c} value={c} />)}</datalist>
+              <fieldset className="space-y-3 rounded-xl border border-border p-4">
+                <legend className="px-1 text-sm font-semibold text-fg">Contact (optional)</legend>
+                <label className="flex items-start gap-3 text-sm text-fg">
+                  <input type="checkbox" checked={values.contact_consent} onChange={(e) => setValues((v) => ({ ...v, contact_consent: e.target.checked }))} className="mt-0.5 h-4 w-4 accent-brand-600" />
+                  <span>Show my phone number to logged-in buyers. <span className="text-muted">They'll see it only after clicking "Show number". You can hide it at any time.</span></span>
+                </label>
+                {values.contact_consent && (
+                  <>
+                    <Input label="Phone number" type="tel" inputMode="tel" autoComplete="tel" value={values.phone} onChange={set("phone")} error={errors.phone} placeholder={values.has_existing_phone ? "Leave blank to keep your saved number" : "98765 43210"} leading={<span className="text-sm">+91</span>} />
+                    <label className="flex items-center gap-3 text-sm text-fg">
+                      <input type="checkbox" checked={values.whatsapp_same} onChange={(e) => setValues((v) => ({ ...v, whatsapp_same: e.target.checked }))} className="h-4 w-4 accent-brand-600" />
+                      This number is also on WhatsApp
+                    </label>
+                    {!values.whatsapp_same && (
+                      <Input label="WhatsApp number" type="tel" inputMode="tel" value={values.whatsapp} onChange={set("whatsapp")} error={errors.whatsapp} placeholder="Leave blank if none" leading={<span className="text-sm">+91</span>} />
+                    )}
+                  </>
+                )}
+              </fieldset>
             </>
           )}
 
@@ -200,7 +241,7 @@ function ListingForm() {
             <div className="overflow-hidden rounded-xl border border-border">
               {preview && <img src={preview} alt="" className="aspect-[16/9] w-full object-cover" />}
               <dl className="divide-y divide-border text-sm">
-                {[["Title", values.title], ["Category", values.category], ["Price", formatPrice(values.price)], ["City", values.location], ["Description", values.description]].map(([k, v]) => (
+                {[["Title", values.title], ["Category", values.category], ["Condition", values.condition], ["Price", formatPrice(values.price)], ["City", values.location], ["Contact", values.contact_consent ? `Phone shown to logged-in buyers${values.whatsapp_same || values.whatsapp ? " · WhatsApp" : ""}` : "Hidden"], ["Description", values.description]].map(([k, v]) => (
                   <div key={k} className="grid grid-cols-3 gap-3 px-4 py-3">
                     <dt className="text-muted">{k}</dt>
                     <dd className="col-span-2 whitespace-pre-wrap break-words text-fg">{v}</dd>
