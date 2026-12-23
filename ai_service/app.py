@@ -7,6 +7,9 @@ from agents import AINotConfigured, get_ai_response, is_configured
 
 load_dotenv(find_dotenv())
 app = Flask(__name__)
+
+from seller.api import bp as seller_bp  # noqa: E402  (AI Seller Assistant, #107)
+app.register_blueprint(seller_bp)
 CORS(app)
 
 # Check if Key is loaded on startup
