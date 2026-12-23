@@ -1,114 +1,179 @@
-# DealFlow on prod-mac: slot 3, https://dealflow.shares.zrok.io (#137)
+# DealFlow on prod-mac: slot 3, https://dealflow.karanupadhyay1220.workers.dev (#137)
 
-This replaces the Render/Neon plan (#85 / PR #134). It follows the platform docs in `~/prod`
-(ADDING-AN-APP.md, PORTS.md, PROD-SETTINGS.md, docs/07-strict-pipeline.md), with aqspace as the model:
-images are built on the Mac and released by `deploy-app.sh`.
+This doc follows `Docs/deploy/AQSPACE-PROD-MAC-GUIDE.md` and the scripts installed on prod-mac (`/Users/deploy/prod/bin/deploy-app.sh`, `prodctl`, `compose-policy.py`, `tunnel-run.sh`, all read-only).
 
-## What the repo provides
+**Serving:** `https://dealflow.karanupadhyay1220.workers.dev` → Cloudflare Worker → cloudflared quick tunnel (`com.prod.tunnel.dealflow`) → `127.0.0.1:8300` → nginx gateway.
+zrok is not live. The `dealflow` zrok name is reserved, and `dealflow.shares.zrok.io` is already accepted as a second allowed host, for later.
 
-| file | purpose |
-|---|---|
-| `docker-compose.yml` | base stack (dev); the overlay changes it for production |
-| `deploy/docker-compose.prod.yml` | production overlay: gateway on **127.0.0.1:8300 only**, other services internal, limits, logs |
-| `deploy/gateway.Dockerfile`, `deploy/nginx.conf` | nginx serves the built React app (`VITE_API_URL=""`) and proxies `/api`, `/admin`, `/static` to Django |
-| `ai_service/Dockerfile`, `ai_service/gunicorn.conf.py` | AI service: CPU-only torch, gunicorn |
-| `.github/workflows/deploy.yml` | runs on the `prod-dealflow` runner after CI is green on `main` |
-| `deploy/env.production.example`, `scripts/push-prod-env.sh` | the settings template and the uploader to the GitHub `production` environment |
+## Stack and measured memory (production builds only)
 
-**Services.** All have `restart: unless-stopped`, json-file logs of 10m × 3, no privileged mode, no host network and no docker socket. The startup order is enforced with `depends_on` conditions.
+| service | image (unpacked / compressed) | mem_limit | **measured idle** | notes |
+|---|---|---|---|---|
+| gateway: nginx:alpine + built React | 76 MB / 22 MB | 64m | **8 MiB** | no Node at runtime; the only published port is 127.0.0.1:8300 |
+| backend: Django, gunicorn 2×4 gthread | 318 MB / 64 MB | 384m | **120 MiB** | multi-stage; static files collected at build |
+| ai_service: Flask, gunicorn 1×8, **ONNX/fastembed, no torch** | ≈630 MB / 354 MB | 768m | **293 MiB** (peak with all 3 models loaded: **617 MiB**) | models baked in at build: MiniLM router, bge-small, ms-marco reranker |
+| db: pgvector/pgvector:pg16 | 160 MB compressed | 384m | **28 MiB** | shared_buffers 64MB, max_connections 30 |
+| migrate (one-off) | same image as backend | 384m | 0 after it exits | `migrate` + `embed_listings`, then exits |
+| **total** | ≈1.2 GB on disk per release | **1.56 GiB ceiling** | **≈450 MiB idle** | about 4.4 GiB is free in the VM, so no Colima change is needed |
 
-| service | mem_limit | published | state |
-|---|---|---|---|
-| db (pgvector/pgvector:pg16) | 320m | no (internal network) | volume `dealflow_pgdata` |
-| migrate (one-off) | 768m | no | runs `migrate`, then `embed_listings` (skipped until #64 is merged), then exits |
-| ai_service (gunicorn 1 worker × 8 threads) | 1280m | no | volume `dealflow_hf_cache` (models download on first boot) |
-| backend (gunicorn 2 workers) | 512m | no | `${DF_DATA_DIR}/media` |
-| gateway (nginx) | 64m | **127.0.0.1:8300** | none (`nginx.conf` mounted `:ro`, media `:ro`) |
+The figures above were measured on 2026-12-24 with `docker stats` on the full production stack built locally (arm64), after health turned green and a few chat calls.
+The switch from torch to ONNX comes from the Architect (#141/#142/#144). Parity was checked: identical router intents on 8/8 test queries, and bge/reranker cosine 1.0.
 
-The long-running services total **2.12 GiB**. The migrate container exits before the backend starts. This stays under the 2.5 GiB budget in the 5 GiB Colima VM that DealFlow shares with aqspace.
+**Health chain:** db healthy → migrate exits 0 → ai_service `/health` → backend `/api/health/` (database + pgvector + AI, `HEALTH_REQUIRE_AI=True`) → gateway.
+A cold start takes about 40 s. `wait_healthy 300` in deploy-app.sh has plenty of margin.
+The real `compose-policy.py` passes (exit 0) on this overlay: one port, 8300; binds only `deploy/nginx.conf:ro` and `data/dealflow/media`.
 
-**Health.** The ai_service turns healthy only after its models are loaded. The backend's `/api/health/` returns 200 only when the database, pgvector and the AI service are all OK (`HEALTH_REQUIRE_AI=True`). The gateway starts only after the backend is healthy. So `127.0.0.1:8300/api/health/` turns green only when the whole stack is warm, and deploy-app.sh rolls back if it doesn't.
+## Client steps on prod-mac (as `secret`, sudo), in order
 
-## Steps for the client on prod-mac (in order)
-
-### 1. `~/prod/config/prod.env`: add these lines
+### 1. `~/prod/config/prod.env`: add
 
 ```
 APP_DEALFLOW_SLOT=3
 APP_DEALFLOW_REPO=DealFlow
 APP_DEALFLOW_PORT=8300
 APP_DEALFLOW_ADMIN_PORTS=""
+APP_DEALFLOW_METRICS=20243
 APP_DEALFLOW_HEALTH=/api/health/
-APP_DEALFLOW_ZROK_NAME=dealflow
 APP_DEALFLOW_SQLITE=
+APP_DEALFLOW_HOST_HEADER=dealflow.karanupadhyay1220.workers.dev
+CF_WORKER_DEALFLOW=dealflow
 ```
 
-There is no `CF_WORKER_DEALFLOW` line: DealFlow is served by zrok only.
+`HOST_HEADER` is **required**. Without it the quick tunnel forwards a random `*.trycloudflare.com` Host, and Django rejects it with 400.
 
-### 2. `~/prod/runtime/deploy-app.sh`: add a dealflow block next to aqspace's
+### 2. `runtime/deploy-app.sh`: paste these changes (diff against the installed copy)
 
-- **case list:** `links|aqspace|dealflow)`
-- **`compose()`:**
-  `docker compose -p dealflow -f docker-compose.yml -f deploy/docker-compose.prod.yml "$@"`
-  The environment must include `GIT_SHA=<sha>` and `DF_DATA_DIR=/Users/deploy/prod/data/dealflow`.
-- **`inject_env()`:** copy the files written by deploy.yml into the release, all with mode 600:
-  ```
-  shared/root.env    -> <release>/.env
-  shared/backend.env -> <release>/deploy/backend.env
-  shared/ai.env      -> <release>/deploy/ai.env
-  ```
-  Also run `mkdir -p /Users/deploy/prod/data/dealflow/media`.
-- **`activate()`:** `compose build` (native arm64), then `compose up -d --remove-orphans`.
-  The one-off `migrate` service runs as part of `up`, so no separate first-boot step is needed.
-  **Health:** `http://127.0.0.1:8300/api/health/`. Allow about 10 minutes on the very first deploy, because the HF models download then. Later deploys take about 1 minute.
-- **compose-policy:** the only port is the registered `127.0.0.1:8300`. The bind mounts are `deploy/nginx.conf` (read-only, inside the release) and `data/dealflow/media`. No service writes to its own code, so `RW_CODE_OK` is not needed.
-
-### 3. `prodctl` and `bin/setup.sh`
-
-- `prodctl compose_in`: add `dealflow)` with the same compose line as in step 2.
-- `bin/setup.sh`: add `dealflow` to the loops in `phase_github` (repo `secretJod/DealFlow`), `phase_runners` (runner `prod-mac-dealflow`, label `prod-dealflow`, dir `/Users/deploy/prod/runners/dealflow`) and `phase_services` (the zrok share for `dealflow` → `http://127.0.0.1:8300`). Skip `phase_cloudflare`.
-
-### 4. Run on prod-mac
-
-```
-zrok create name dealflow                # already done (reserved)
-~/prod/bin/setup.sh files
-~/prod/bin/setup.sh github runners services
-~/prod/bin/prodctl status                # dealflow runner online, zrok share up
+```diff
+-case "$APP" in links|aqspace) ;; *) die "app '$APP' is not in the confirmed list (links, aqspace)" ;; esac
++case "$APP" in links|aqspace|dealflow) ;; *) die "app '$APP' is not in the confirmed list (links, aqspace, dealflow)" ;; esac
 ```
 
-### 5. Secrets: run on your dev machine, in the DealFlow repo
+In `compose()`:
+
+```diff
+     aqspace) ( cd "$dir" && GIT_SHA="$sha" AQ_DATA_DIR="$PROD_ROOT/data/aqspace" \
+                COMPOSE_FILE="docker-compose.yml:deploy/docker-compose.prod.yml" \
+                docker compose -p aqspace "$@" ) ;;
++    dealflow) ( cd "$dir" && GIT_SHA="$sha" DF_DATA_DIR="$PROD_ROOT/data/dealflow" \
++               COMPOSE_FILE="docker-compose.yml:deploy/docker-compose.prod.yml" \
++               docker compose -p dealflow "$@" ) ;;
+   esac
+```
+
+In `inject_env()`:
+
+```diff
+              mkdir -p "$PROD_ROOT/data/aqspace"/{api,output,tmp,whisper-models} ;;
++    dealflow) install -m 600 "$BASE/shared/root.env"    "$dir/.env"
++              install -m 600 "$BASE/shared/backend.env" "$dir/deploy/backend.env"
++              install -m 600 "$BASE/shared/ai.env"      "$dir/deploy/ai.env"
++              mkdir -p "$PROD_ROOT/data/dealflow/media" ;;
+   esac
+```
+
+In `activate()`:
+
+```diff
+              compose "$dir" "$sha" up -d --remove-orphans --no-build ;;
++    dealflow) if ! docker image inspect "dealflow-ai:$sha" >/dev/null 2>&1 || \
++                 ! docker image inspect "dealflow-backend:$sha" >/dev/null 2>&1 || \
++                 ! docker image inspect "dealflow-gateway:$sha" >/dev/null 2>&1; then
++               log "dealflow: building images for $sha (native arm64, cached layers)"
++               compose "$dir" "$sha" build
++             fi
++             compose "$dir" "$sha" up -d --remove-orphans --no-build ;;   # migrate runs inside up
+   esac
+```
+
+In `prune()`:
+
+```diff
+-  case "$APP" in aqspace) repos="aqspace-notes-ai aqspace-api" ;; links) repos="ghcr.io/secretjod/url-shortner" ;; esac
++  case "$APP" in aqspace) repos="aqspace-notes-ai aqspace-api" ;; links) repos="ghcr.io/secretjod/url-shortner" ;;
++                 dealflow) repos="dealflow-ai dealflow-backend dealflow-gateway" ;; esac
+```
+
+The header comment can also say: "dealflow uses $PROD_ROOT/data/dealflow (media) + volume dealflow_pgdata".
+
+### 3. `runtime/prodctl`: paste
+
+```diff
+     aqspace) ( cd "$dir" && GIT_SHA="$sha" AQ_DATA_DIR="$PROD_ROOT/data/aqspace" COMPOSE_FILE="docker-compose.yml:deploy/docker-compose.prod.yml" docker compose -p aqspace "$@" ) ;;
+-    *) echo "app must be links or aqspace"; exit 2 ;;
++    dealflow) ( cd "$dir" && GIT_SHA="$sha" DF_DATA_DIR="$PROD_ROOT/data/dealflow" COMPOSE_FILE="docker-compose.yml:deploy/docker-compose.prod.yml" docker compose -p dealflow "$@" ) ;;
++    *) echo "app must be links, aqspace or dealflow"; exit 2 ;;
+```
+
+Then replace `links aqspace` with `links aqspace dealflow` in these lists: `status`, `urls`, `edge` → `apps_list`, and `prune`.
+
+```diff
+-  services) for j in colima runner.links runner.aqspace tunnel.links tunnel.aqspace monitor backup; do
++  services) for j in colima runner.links runner.aqspace runner.dealflow tunnel.links tunnel.aqspace tunnel.dealflow monitor backup; do
+```
+
+Usage text: `prodctl logs <app> [service]   follow container logs (links | aqspace | dealflow)`.
+
+### 4. `bin/setup.sh`: add `dealflow` next to `aqspace` in each loop
+
+I can't read setup.sh: it is in your account, not deploy's. The pattern is the same as aqspace:
+
+| phase | add |
+|---|---|
+| `phase_github` | repo `secretJod/DealFlow`: `production` environment, runner registration |
+| `phase_cloudflare` | Worker `dealflow` (`CF_WORKER_DEALFLOW`) → `dealflow.karanupadhyay1220.workers.dev` |
+| `phase_runners` | runner name `prod-mac-dealflow`, label **`prod-dealflow`**, dir `/Users/deploy/prod/runners/dealflow` |
+| `phase_services` | LaunchDaemons `com.prod.runner.dealflow` and `com.prod.tunnel.dealflow` (`tunnel-run.sh dealflow`, metrics `127.0.0.1:20243`) |
+
+In practice, in every `for app in links aqspace` loop (or `case` list) in setup.sh, add `dealflow`.
+
+### 5. Install
 
 ```
-cp deploy/env.production.example deploy/.env.production   # git-ignored
-# fill in the values (see the comments in the file)
+sudo ~/prod/bin/setup.sh files
+```
+
+### 6. Secrets: run on the dev Mac, in the DealFlow repo
+
+```
+cp deploy/env.production.example deploy/.env.production    # git-ignored
+# fill in DJANGO_SECRET_KEY, POSTGRES_PASSWORD, GROQ_API_KEY, TAVILY_API_KEY,
+# INTERNAL_API_TOKEN, CLOUDINARY_* (optional); the variables are prefilled
 scripts/push-prod-env.sh
 ```
 
-### 6. First deploy
+### 7. Runner, tunnel and edge
 
-Merge the PR. CI runs on `main`, then **Deploy** runs on prod-mac. To redeploy by hand, use
-`scripts/gh.sh workflow run Deploy --ref main`.
+```
+sudo ~/prod/bin/setup.sh github runners services     # gh browser login
+# then, as deploy:
+prodctl edge create dealflow
+prodctl status                                       # [dealflow] runner online, tunnel URL
+```
 
-Check that https://dealflow.shares.zrok.io/api/health/ returns `{"status":"ok",...}`.
+### 8. Merge PR #139
+
+Merge only after the runner exists. CI runs on `main`, then Deploy: guard → policy → build → health → live (or rollback).
+
+Check: `curl https://dealflow.karanupadhyay1220.workers.dev/api/health/` returns `{"status":"ok",...}`.
 
 ## PORTS.md: slot 3 row to paste
 
 ```
-| 3 | dealflow (DealFlow) | **8300** | gateway (nginx) : 8080 | web entry + API | yes, via dealflow.shares.zrok.io |
+| 3 | dealflow (DealFlow) | **8300** | gateway (nginx) : 8080 | web entry + API | yes, via dealflow.karanupadhyay1220.workers.dev (metrics 20243) |
 ```
 
 Internal-only table rows:
 
 ```
 | dealflow | backend : 8000 (Django/gunicorn) |
-| dealflow | ai_service : 5001 (Flask/gunicorn) |
+| dealflow | ai_service : 5001 (Flask/gunicorn, ONNX) |
 | dealflow | db : 5432 (Postgres + pgvector) |
 ```
 
-## Rollback and operations
+## Operations
 
-- **Rollback:** deploy-app.sh rolls back automatically when health fails. To roll back by hand, use `deploy-app.sh rollback dealflow`. The previous images are kept, tagged `:<sha>`.
-- **Logs:** `docker compose -p dealflow logs -f backend ai_service`.
-- **Backup:** `docker compose -p dealflow exec db pg_dump -U dealflow dealflow_db > dealflow.sql`.
-- **POSTGRES_PASSWORD:** don't change it after the first deploy. It is stored in the database volume.
+- **Rollback:** automatic when health fails. By hand: `deploy-app.sh rollback dealflow`. Images tagged `:<sha>` are kept for the current and previous releases.
+- **Logs:** `prodctl logs dealflow backend` (or `ai_service`, `db`, `gateway`).
+- **Backup:** `prodctl ps dealflow`, then `docker exec dealflow-db-1 pg_dump -U dealflow dealflow_db > dealflow.sql`.
+- **POSTGRES_PASSWORD:** don't change it after the first deploy. It is stored in the `dealflow_pgdata` volume.
+- **Known gap:** Django admin CSS stays unstyled until #93 (STORAGES + app order) is merged. The app itself is not affected.

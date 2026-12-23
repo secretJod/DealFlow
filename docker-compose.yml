@@ -21,7 +21,6 @@ services:
       FLASK_DEBUG: "True"
       PORT: "5001"
     ports: ["5001:5001"]
-    volumes: [hf_cache:/opt/hf]   # HF_HOME in the image
 
   backend:
     build: ./backend
@@ -52,5 +51,4 @@ services:
 
 volumes:
   pgdata:
-  hf_cache:
   frontend_node_modules:
