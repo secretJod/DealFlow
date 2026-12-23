@@ -38,10 +38,27 @@ _DEV_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173']
 CORS_ALLOWED_ORIGINS = env_list('CORS_ALLOWED_ORIGINS') + (_DEV_ORIGINS if DEBUG else [])
 CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
 
+# Production security (#77, #83): only when DJANGO_DEBUG is off, so `check --deploy` is clean.
+X_FRAME_OPTIONS = 'DENY'
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = env_bool('SECURE_SSL_REDIRECT', True)
+    # Render's health check calls plain HTTP inside the network: never redirect it.
+    SECURE_REDIRECT_EXEMPT = [r'^api/health/$']
+    SECURE_HSTS_SECONDS = int(os.environ.get('SECURE_HSTS_SECONDS', '31536000'))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool('SECURE_HSTS_INCLUDE_SUBDOMAINS', True)
+    SECURE_HSTS_PRELOAD = env_bool('SECURE_HSTS_PRELOAD', False)
+    if not SECURE_HSTS_PRELOAD:
+        # Preload is hard to undo (browser lists); the client opts in explicitly.
+        SILENCED_SYSTEM_CHECKS = ['security.W021']
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+    SESSION_COOKIE_HTTPONLY = True
+    if not os.environ.get('CLOUDINARY_CLOUD_NAME') and not os.environ.get('MEDIA_STORAGE_BACKEND'):
+        raise ImproperlyConfigured('CLOUDINARY_CLOUD_NAME must be set in production: uploads '
+                                   'would otherwise be lost on the next deploy.')
 
 # --- APPLICATION DEFINITION ---
 INSTALLED_APPS = [
@@ -50,8 +67,10 @@ INSTALLED_APPS = [
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
-    'cloudinary_storage',  # Must be above staticfiles
     'django.contrib.staticfiles',
+    # Below staticfiles so Django's collectstatic wins (WhiteNoise serves static);
+    # above it, cloudinary_storage's override skips files and the manifest fails.
+    'cloudinary_storage',
     'django.contrib.postgres',   # pgvector HnswIndex (issue #16)
     'cloudinary',          # Cloudinary support
     'rest_framework',
@@ -107,7 +126,15 @@ CLOUDINARY_STORAGE = {
     'API_SECRET': os.environ.get('CLOUDINARY_API_SECRET'),
 }
 
-DEFAULT_FILE_STORAGE = 'cloudinary_storage.storage.MediaCloudinaryStorage'
+# Django >= 5.1 ignores DEFAULT_FILE_STORAGE / STATICFILES_STORAGE, so uploads were
+# landing on the server's ephemeral disk. STORAGES is the setting that works (#77, #84).
+STORAGES = {
+    # Cloudinary when it is configured; local disk otherwise (dev, tests).
+    'default': {'BACKEND': os.environ.get('MEDIA_STORAGE_BACKEND') or (
+        'cloudinary_storage.storage.MediaCloudinaryStorage' if os.environ.get('CLOUDINARY_CLOUD_NAME')
+        else 'django.core.files.storage.FileSystemStorage')},
+    'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+}
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
@@ -115,7 +142,7 @@ MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 # --- STATIC FILES (WhiteNoise) ---
 STATIC_URL = '/static/'
 STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+# Static storage is in STORAGES above.
 
 # --- REST & AUTH ---
 REST_FRAMEWORK = {
