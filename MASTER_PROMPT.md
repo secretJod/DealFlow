@@ -3,27 +3,61 @@
 > Edit this file to change the application's direction. The orchestrator re-reads it at the start of every session.
 
 ## Product
+
 DealFlow is an AI-powered community marketplace. Users register and log in (JWT), post listings with images, browse and manage them, and chat with an AI assistant that:
+
 - **Buy:** finds matching products from the live inventory (RAG over PostgreSQL) and shows their images in the chat
 - **Sell:** estimates the price for items users want to sell
 - **Support:** answers platform policy questions (shipping, returns)
 
 ## Stack (as built)
+
 - `backend/`: Django REST Framework, PostgreSQL (Neon in prod), SimpleJWT, Cloudinary media
-- `ai_service/`: Flask, Groq (Llama 3.3-70b), Semantic Router (HuggingFace encoder)
+- `ai_service/`: Flask, Groq (`GROQ_MODEL`, default openai/gpt-oss-120b; Llama 3.3 was retired), Semantic Router, RAG with pgvector + cross-encoder re-rank
 - `frontend/`: React + Vite + Tailwind, Axios
 
 ## Working agreement
+
 - The 6-agent team works through GitHub issues, branches and PRs on `secretJod/DealFlow`.
 - The client (repo owner) approves every PR before it is merged. Only DevOps deploys to production.
 - Every feature ships with docs in `Docs/`, Postman requests and measured performance metrics.
 
 ## Current goals
+
 _(Owner: add the next feature requests here.)_
 
 ## Direction: DealFlow 2.0 (set 2026-12-06)
+
 Rebuild DealFlow in phases into an advanced AI marketplace: a vector database, semantic search, real RAG, a price model we train ourselves, evaluation and observability, plus standout features. The Architect drafts `Docs/ROADMAP.md` and the client approves the phases before any build work starts.
 
 ## Team setup
+
 - The client takes part directly: every agent explains its work in plain language in its tmux pane (`tmux attach -t dealflow-team`).
 - The QA Tester runs on **Codex CLI**. All other agents run on Claude Code.
+
+## Change: AI Seller Assistant (set 2026-12-23), Phase 2A, starts now
+
+When a user arrives as a **seller**, they get two paths:
+
+**A. "List it myself": AI Ad Builder**
+- The AI asks for the details **one at a time**: title, category, condition, price, photos, phone number, WhatsApp number, location and any other important details.
+- It validates each answer, shows a **preview of the ad card**, and publishes **only after the seller clicks "Publish"**. The AI never publishes on its own.
+
+**B. "Help me sell": Research node → price proposal loop**
+1. The seller describes the product.
+2. The **Research node** estimates its value from: (a) similar DealFlow listings (pgvector search), (b) **live web results from a search API (Brave Search API or Google search)** for new and used market prices, and (c) our own price model once it exists. The LLM only summarises and explains; it never makes up the number.
+3. The AI presents a **well-formatted proposal**: suggested price, a price range, the reasons, and the sources.
+4. The seller decides:
+   - **Approve** → the loop ends → the AI calls the **Ad Builder** with the price pre-filled → preview → Publish.
+   - **Reject** → choose **"Set my own details"** (jump to path A) or **"Retry"** (research again with more detail).
+   - **Up to 3 research tries per listing.** After that, only the self-pricing path is offered.
+
+**Contact privacy (orchestrator default, client can override):** phone and WhatsApp numbers are shown only to logged-in buyers, behind a rate-limited "Show number" click, with a "Chat on WhatsApp" button. The seller ticks a consent box and can hide their number at any time.
+
+<details><summary>Client's original wording (23 Dec)</summary>
+
+#changer - 23 dec
+1> when the user came as a seller - he haves two option directly list the product on the site - called the AI tool to create his ad card - ask for details one by one - price photo and important details like phone no. whatsapp no. and more
+If ask the Ai to help in selling - AI calls the research node - the user will provide the product details - research node will do the research on the basis of given details that what is the value of this product with the provided information - It give the suggestion - price to sell user - approve(loop end and the Ai - call the ad builder tool which will list the user item on the application) , while if the user rejects - so it should have option to choose the self selling details or retry and research will called again for better results 3 tries a user can do
+
+</details>
