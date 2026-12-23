@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import { sendChat, listConversations, getMessages, chatErrorMessage } from "../../api/chat";
 import { useAuth } from "../../context/AuthContext";
 import { useAssistant } from "../../context/AssistantContext";
+import SellerFlow from "../seller/SellerFlow";
 import { timeAgo } from "../../lib/format";
 import { cn } from "../../lib/cn";
 import { Button, Icon, Skeleton } from "../ui";
@@ -16,7 +17,7 @@ const readConvo = () => { try { return localStorage.getItem(CONVO_KEY); } catch 
 const writeConvo = (id) => { try { if (id) localStorage.setItem(CONVO_KEY, id); else localStorage.removeItem(CONVO_KEY); } catch { /* ignore */ } };
 
 function AssistantPanel() {
-  const { open, closeAssistant, draft, setDraft } = useAssistant();
+  const { open, closeAssistant, draft, setDraft, sellerMode, setSellerMode, sellerSession } = useAssistant();
   const { isAuthenticated, logout } = useAuth();
   const location = useLocation();
   const panelRef = useRef(null);
@@ -186,6 +187,8 @@ function AssistantPanel() {
               <Button to="/register" variant="secondary" onClick={closeAssistant}>Sign up</Button>
             </div>
           </div>
+        ) : sellerMode === "build" ? (
+          <SellerFlow key={sellerSession} onExit={() => setSellerMode(null)} intro="Hi! I'll ask a few quick questions, one at a time, then show you a preview. Nothing goes live until you click Publish." />
         ) : view === "history" ? (
           <nav aria-label="Past conversations" className="flex-1 overflow-y-auto p-2">
             {loadingList && conversations.length === 0 && [0, 1, 2].map((i) => <Skeleton key={i} className="m-2 h-14" />)}
