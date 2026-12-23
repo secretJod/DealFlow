@@ -50,8 +50,10 @@ INSTALLED_APPS = [
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
-    'cloudinary_storage',  # Must be above staticfiles
     'django.contrib.staticfiles',
+    # Below staticfiles on purpose: static files are served by WhiteNoise, and if this
+    # app comes first its collectstatic override skips images (admin svg -> build fails).
+    'cloudinary_storage',
     'django.contrib.postgres',   # pgvector HnswIndex (issue #16)
     'cloudinary',          # Cloudinary support
     'rest_framework',
@@ -107,15 +109,41 @@ CLOUDINARY_STORAGE = {
     'API_SECRET': os.environ.get('CLOUDINARY_API_SECRET'),
 }
 
-DEFAULT_FILE_STORAGE = 'cloudinary_storage.storage.MediaCloudinaryStorage'
-
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 
 # --- STATIC FILES (WhiteNoise) ---
 STATIC_URL = '/static/'
 STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+
+# Django 5.1+ removed DEFAULT_FILE_STORAGE / STATICFILES_STORAGE (silently ignored),
+# so storage must be configured through STORAGES (#89).
+# Media: Cloudinary when configured (production; Render's disk is ephemeral),
+# local MEDIA_ROOT otherwise (dev/tests).
+STORAGES = {
+    'default': {
+        'BACKEND': (
+            'cloudinary_storage.storage.MediaCloudinaryStorage'
+            if CLOUDINARY_STORAGE['CLOUD_NAME']
+            else 'django.core.files.storage.FileSystemStorage'
+        ),
+    },
+    'staticfiles': {
+        'BACKEND': (
+            'django.contrib.staticfiles.storage.StaticFilesStorage'
+            if DEBUG
+            else 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+        ),
+    },
+}
+# django-cloudinary-storage 0.3.0's collectstatic still reads the removed setting name;
+# Django itself ignores it. Keep it as an alias of STORAGES only.
+STATICFILES_STORAGE = STORAGES['staticfiles']['BACKEND']
+if not DEBUG and not CLOUDINARY_STORAGE['CLOUD_NAME']:
+    raise ImproperlyConfigured(
+        'CLOUDINARY_CLOUD_NAME/API_KEY/API_SECRET must be set in production: '
+        'uploaded images would otherwise be written to ephemeral disk and lost.'
+    )
 
 # --- REST & AUTH ---
 REST_FRAMEWORK = {
@@ -131,7 +159,3 @@ SIMPLE_JWT = {
 
 # Default primary key field type
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-
-# These tell Django to use Cloudinary instead of your local folder
-DEFAULT_FILE_STORAGE = 'cloudinary_storage.storage.MediaCloudinaryStorage'
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
