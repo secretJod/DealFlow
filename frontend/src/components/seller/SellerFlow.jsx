@@ -8,6 +8,7 @@ import { cn } from "../../lib/cn";
 import { useToast } from "../ui";
 import Icon from "../ui/Icon";
 import AdPreviewCard from "./AdPreviewCard";
+import PriceResearch from "./PriceResearch";
 
 const MAX_PHOTO = 5 * 1024 * 1024;
 
@@ -22,7 +23,7 @@ const display = (step, raw, value) => {
  * Seller conversation inside the assistant panel. `steps` drives the questions; `extra` lets the
  * "Help me sell" flow inject its research phase (see SellerHelp). Nothing publishes without the Publish click.
  */
-function SellerFlow({ steps = BUILD_STEPS, initialDraft = {}, intro, onExit, renderInterlude }) {
+function SellerFlow({ steps = BUILD_STEPS, initialDraft = {}, intro, onExit }) {
   const navigate = useNavigate();
   const toast = useToast();
   const [draft, setDraft] = useState(initialDraft);
@@ -32,6 +33,7 @@ function SellerFlow({ steps = BUILD_STEPS, initialDraft = {}, intro, onExit, ren
   const [error, setError] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [published, setPublished] = useState(null);
+  const [selfPrice, setSelfPrice] = useState(false);
   const endRef = useRef(null);
   const inputRef = useRef(null);
   const fileRef = useRef(null);
@@ -98,7 +100,14 @@ function SellerFlow({ steps = BUILD_STEPS, initialDraft = {}, intro, onExit, ren
     }
   };
 
-  const interlude = renderInterlude?.({ draft, setDraft, idx, active, setIdx, setLog });
+  // Research step: show the proposal loop until approved, or fall back to a normal price question.
+  const researching = current?.input === "research" && !selfPrice;
+  const interlude = researching ? (
+    <PriceResearch key={idx} draft={draft}
+      onApprove={(price) => { setDraft((d) => ({ ...d, price: String(price) })); setLog((l) => [...l, { role: "bot", text: `Great, your price is ${formatPrice(price)}. Let's finish your ad.` }]); setIdx((i) => i + 1); }}
+      onSelfPrice={() => setSelfPrice(true)} setDraftId={(id) => setDraft((d) => ({ ...d, id }))} />
+  ) : null;
+  const field = current?.input === "research" ? "number" : current?.input;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -139,7 +148,7 @@ function SellerFlow({ steps = BUILD_STEPS, initialDraft = {}, intro, onExit, ren
               ))}
             </div>
           )}
-          {current.input === "photo" ? (
+          {field === "photo" ? (
             <div className="flex gap-2">
               <input ref={fileRef} type="file" accept="image/*" className="sr-only" onChange={(e) => onPhoto(e.target.files?.[0])} aria-label="Upload a photo" />
               <button type="button" ref={inputRef} onClick={() => fileRef.current?.click()} className="flex flex-1 items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border py-4 text-sm font-semibold text-fg hover:border-brand-500">
@@ -147,14 +156,14 @@ function SellerFlow({ steps = BUILD_STEPS, initialDraft = {}, intro, onExit, ren
               </button>
               <button type="button" onClick={skip} className="rounded-xl px-3 text-sm text-muted hover:text-fg">{current.skip}</button>
             </div>
-          ) : current.input !== "chips" && (
+          ) : field !== "chips" && (
             <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); answer(input); }}>
-              {current.input === "textarea" ? (
+              {field === "textarea" ? (
                 <textarea ref={inputRef} rows={2} value={input} onChange={(e) => setInput(e.target.value)} placeholder={current.placeholder} aria-label={current.ask}
                   className="flex-1 resize-none rounded-xl border border-border bg-surface px-3 py-2 text-sm text-fg focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring/40" />
               ) : (
                 <input ref={inputRef} value={input} onChange={(e) => setInput(e.target.value)} placeholder={current.placeholder} aria-label={current.ask}
-                  type={current.input === "number" ? "number" : current.input === "phone" ? "tel" : "text"} inputMode={current.input === "number" ? "numeric" : current.input === "phone" ? "tel" : undefined}
+                  type={field === "number" ? "number" : field === "phone" ? "tel" : "text"} inputMode={field === "number" ? "numeric" : field === "phone" ? "tel" : undefined}
                   className="h-11 flex-1 rounded-xl border border-border bg-surface px-3 text-sm text-fg focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring/40" />
               )}
               {current.skip && <button type="button" onClick={skip} className="h-11 px-2 text-sm text-muted hover:text-fg">{current.skip}</button>}

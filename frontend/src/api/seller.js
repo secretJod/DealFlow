@@ -5,8 +5,9 @@ import { createListing } from "./listings";
  * Seller Assistant API (Phase 2A). PROPOSED CONTRACT — mocked in the browser
  * until the backend/AI PRs land. Set VITE_SELLER_MOCK=false to use the real API.
  *
- *   POST  /api/seller/research/        { draft, attempt }           → Proposal   (AI research node)
- *   POST  /api/listings/               multipart (+ condition, phone, whatsapp, contact_consent)
+ *   POST  /api/listings/drafts/ · PATCH /api/listings/drafts/<id>/   (contact numbers: form field → draft only)
+ *   POST  /api/listings/drafts/<id>/research-attempts/  → AI Estimate (ADR 0003), 429 after 3
+ *   POST  /api/listings/drafts/<id>/publish/            only on the seller's Publish click
  *   GET   /api/listings/<id>/contact/  (JWT, throttled, consent)    → { phone, whatsapp }
  *
  * Proposal = {
@@ -65,15 +66,42 @@ async function mockResearch(draft, attempt) {
   };
 }
 
-/** Ask the research node for a price proposal. `attempt` is 1-based. */
+// ── Real API: Backend draft flow (ADR 0003, #108) ─────────────────────────
+const KIND_MAP = { listing: "dealflow", web_used: "web", web_new: "web" };
+const draftFields = (d) => ({
+  title: d.title, category: d.category, condition: d.condition, description: d.description,
+  location: d.location, ...(d.price ? { price: d.price } : {}),
+});
+
+/** Map the ADR 0003 AI Estimate onto the card's shape. confidence "none" → suggested_price null. */
+export function normalizeEstimate(e, attempt) {
+  return {
+    suggested_price: e.suggested ?? null, low: e.low ?? null, high: e.high ?? null, currency: e.currency || "INR",
+    confidence: e.confidence || "low",
+    reasons: Array.isArray(e.reasons) ? e.reasons : e.proposal ? [e.proposal] : [],
+    missing: e.missing || [],
+    sources: (e.sources || []).map((s) => ({
+      title: s.title, price: s.price, kind: KIND_MAP[s.kind] || s.kind,
+      url: String(s.source || "").startsWith("listing:") ? `/listings/${s.source.slice(8)}` : s.source,
+    })),
+    attempt, attempts_left: e.attempts_left ?? MAX_RESEARCH_ATTEMPTS - attempt,
+  };
+}
+
+/** Create or update the server-side draft; returns its id. Contact numbers go here (form field), never to the AI. */
+export async function saveDraft(draft) {
+  const body = draftFields(draft);
+  if (draft.id) { await api.patch(`/api/listings/drafts/${draft.id}/`, body, { headers: authHeaders() }); return draft.id; }
+  const { data } = await api.post("/api/listings/drafts/", body, { headers: authHeaders() });
+  return data.id;
+}
+
+/** Ask the research node for a price proposal. `attempt` is 1-based; the server caps at 3 (429). */
 export async function researchPrice(draft, attempt, { extraDetails } = {}) {
   if (USE_MOCK) return mockResearch(draft, attempt);
-  const { data } = await api.post(
-    "/api/seller/research/",
-    { draft: { ...draft, image: undefined }, attempt, extra_details: extraDetails || undefined },
-    { headers: authHeaders() },
-  );
-  return data;
+  const id = await saveDraft(draft);
+  const { data } = await api.post(`/api/listings/drafts/${id}/research-attempts/`, { extra_details: extraDetails || undefined }, { headers: authHeaders() });
+  return { ...normalizeEstimate(data, attempt), draft_id: id };
 }
 
 /**
@@ -82,6 +110,17 @@ export async function researchPrice(draft, attempt, { extraDetails } = {}) {
  */
 export async function publishListing(draft) {
   const consent = Boolean(draft.contact_consent);
+  if (!USE_MOCK) {
+    const id = await saveDraft(draft);
+    const form = new FormData();
+    if (draft.image) form.append("image", draft.image);
+    form.append("contact_consent", consent ? "true" : "false");
+    if (consent && draft.phone) form.append("phone", draft.phone);
+    if (consent && draft.whatsapp) form.append("whatsapp", draft.whatsapp);
+    await api.patch(`/api/listings/drafts/${id}/`, form, { headers: authHeaders() });
+    const { data } = await api.post(`/api/listings/drafts/${id}/publish/`, {}, { headers: authHeaders() });
+    return data;
+  }
   return createListing({
     title: draft.title.trim(),
     category: draft.category,
