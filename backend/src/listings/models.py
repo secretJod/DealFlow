@@ -1,6 +1,8 @@
 from django.db import models
 from django.contrib.auth.models import User
 
+from .phones import validate_e164_india
+
 class Listing(models.Model):
     title = models.CharField(max_length=200)
     description = models.TextField()
@@ -11,6 +13,32 @@ class Listing(models.Model):
     # This connects the ad to a user
     owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name='listings')
     created_at = models.DateTimeField(auto_now_add=True)
+
+    # --- Phase 2A seller fields (#118) ---
+    class Condition(models.TextChoices):
+        NEW = "new", "New"
+        LIKE_NEW = "like_new", "Like new"
+        GOOD = "good", "Good"
+        FAIR = "fair", "Fair"
+        POOR = "poor", "Poor"
+
+    class PriceSource(models.TextChoices):
+        SELF = "self", "Set by seller"
+        AI_SUGGESTED = "ai_suggested", "AI suggested"
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        PUBLISHED = "published", "Published"
+
+    condition = models.CharField(max_length=16, choices=Condition.choices, blank=True, default="")
+    brand = models.CharField(max_length=100, blank=True, default="")
+    age_months = models.PositiveIntegerField(null=True, blank=True)
+    # Private: never serialized in listing responses; see GET /api/listings/<id>/contact/.
+    phone = models.CharField(max_length=13, blank=True, default="", validators=[validate_e164_india])
+    whatsapp = models.CharField(max_length=13, blank=True, default="", validators=[validate_e164_india])
+    contact_consent = models.BooleanField(default=False)
+    price_source = models.CharField(max_length=16, choices=PriceSource.choices, default=PriceSource.SELF)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PUBLISHED, db_index=True)
 
     def __str__(self):
         return self.title
