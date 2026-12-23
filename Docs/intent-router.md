@@ -34,4 +34,12 @@ uv run --with pytest python -m pytest tests/test_intent_rules.py tests/test_rout
 QA's eval suite (#26) reuses `evals.eval_intents.load_examples()` and `evaluate()`.
 
 ## Deploy note
-The first start downloads bge-small (about 130 MB) from HuggingFace. Bake it into the image or warm it at boot.
+The encoder is bge-small via **fastembed (ONNX Runtime, no torch)**, using a small `FastEmbedDenseEncoder` on semantic-router's base class. semantic-router's own FastEmbedEncoder pins fastembed<0.4. The first start downloads the quantized ONNX model (~35 MB); set `FASTEMBED_CACHE_DIR` and bake it into the image.
+
+**Switching from torch (2026-12-24):** semantic-router's HuggingFaceEncoder used mean pooling, while fastembed's bge uses CLS pooling (bge's intended method). Similarity scores therefore came out higher, and small talk ("hello", "tell me a joke") started matching product_search at the old threshold of 0.6. A sweep on the labelled set only gave:
+
+| threshold | 0.6 | **0.65** | 0.7 | 0.72 | 0.74 |
+|---|---|---|---|---|---|
+| labelled accuracy | 89.9% | **95.7%** | 94.2% | 91.3% | 87.0% |
+
+At 0.65, the holdout (checked once, after picking the threshold) is **87.5%, the same as with torch**. The labelled set is 95.7% vs torch's 97.1% (2 examples). torch, transformers, langchain-huggingface and faiss are removed from the AI service; site-packages are now 254 MB.

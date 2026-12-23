@@ -1,6 +1,8 @@
 from semantic_router import Route
 from semantic_router.routers import SemanticRouter
-from semantic_router.encoders import HuggingFaceEncoder
+from typing import Any, List
+
+from semantic_router.encoders.base import DenseEncoder
 from semantic_router.index import LocalIndex
 
 # Define the "Buying" intent (Talks to Django Inventory)
@@ -40,7 +42,7 @@ product_route = Route(
         "anything for my living room",
         "which laptops are in stock",
     ],
-    score_threshold=0.6,
+    score_threshold=0.65,  # tuned for fastembed (CLS pooling) on the labelled set
 )
 
 # SELL: the user owns something and wants to sell it or know what it is worth.
@@ -68,7 +70,7 @@ sell_route = Route(
         "I'm getting rid of my old desk",
         "price my used iPhone",
     ],
-    score_threshold=0.6,
+    score_threshold=0.65,  # tuned for fastembed (CLS pooling) on the labelled set
 )
 
 # SUPPORT: platform policy questions (shipping, returns, refunds, contact).
@@ -93,14 +95,34 @@ policy_route = Route(
         "what payment methods do you accept",
         "is it safe to pay on DealFlow",
     ],
-    score_threshold=0.6,
+    score_threshold=0.65,  # tuned for fastembed (CLS pooling) on the labelled set
 )
 
 # Initialize the Brain
 # bge-small (same model as listing search, #17) separates buy vs sell phrasing far better
 # than the all-MiniLM-L6-v2 default. Override with ROUTER_ENCODER_MODEL.
 import os
-encoder = HuggingFaceEncoder(name=os.getenv("ROUTER_ENCODER_MODEL", "BAAI/bge-small-en-v1.5"))
+class FastEmbedDenseEncoder(DenseEncoder):
+    """bge-small via fastembed (ONNX Runtime, no torch) for semantic-router.
+
+    semantic-router's own FastEmbedEncoder pins fastembed<0.4, so this is a minimal
+    encoder on its base class using fastembed 0.10 (shared with the re-ranker)."""
+
+    name: str = "BAAI/bge-small-en-v1.5"
+    type: str = "fastembed"
+    _model: Any = None
+
+    def __init__(self, **data):
+        super().__init__(**data)
+        from fastembed import TextEmbedding
+
+        self._model = TextEmbedding(model_name=self.name, cache_dir=os.getenv("FASTEMBED_CACHE_DIR") or None)
+
+    def __call__(self, docs: List[Any]) -> List[List[float]]:
+        return [vector.tolist() for vector in self._model.embed([str(d) for d in docs])]
+
+
+encoder = FastEmbedDenseEncoder(name=os.getenv("ROUTER_ENCODER_MODEL", "BAAI/bge-small-en-v1.5"))
 idx = LocalIndex()
 routes = [product_route, sell_route, policy_route]  
 rl = SemanticRouter(encoder=encoder, routes=routes,index=idx,auto_sync="local")
