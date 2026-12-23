@@ -227,3 +227,26 @@ def test_http_step_validates_input(client):
     assert client.post("/v2/seller/step", json={}, headers=h).status_code == 400
     assert client.post("/v2/seller/step", json={"state": {"version": 99}, "event": {"type": "x"}},
                        headers=h).status_code == 400
+
+
+def test_http_accepts_django_proxy_shape(client):
+    h = {"Authorization": "Bearer t"}
+    body = client.post("/v2/seller/step", json={"state": None, "event": {"type": "choose", "path": "help"}}, headers=h).get_json()
+    state = body["state"]
+    for text in ("iPhone 13 128GB", "Mobiles", "good"):
+        body = client.post("/v2/seller/step", json={"state": body["state"], "event": answer(text)}, headers=h).get_json()
+    assert body["event"] == {"type": "research"}
+    st = body["state"]
+    st["fields"].update(has_phone=True, has_photo=True)
+    from seller import graph
+    import seller.research as r
+    orig = graph.research_mod.research
+    graph.research_mod.research = lambda d: EST
+    try:
+        body = client.post("/v2/seller/step", json={"user_id": 1, "draft_id": 9, "state": st,
+                                                    "event": {"type": "research"}}, headers=h).get_json()
+    finally:
+        graph.research_mod.research = orig
+    assert body["proposal"]["suggested"] == 38000
+    assert body["state"]["has_phone"] is True and body["state"]["photos"] == 1
+    assert "has_phone" not in body["state"]["fields"]
