@@ -1,0 +1,280 @@
+"""AI Seller Assistant drafts (#108, ADR 0003).
+
+A draft is a Listing with status=draft, visible only to its owner. It's filled
+field by field (by the seller or the AI), then published only by an explicit
+POST .../publish/. The AI service is stateless: Django keeps `agent_state` and
+proxies each step. Phone and WhatsApp numbers never reach the AI.
+"""
+import logging
+import os
+import uuid
+
+import requests
+from django.db import transaction
+from django.db.models import F
+from django.shortcuts import get_object_or_404
+from rest_framework import generics, permissions, serializers, status
+from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
+from rest_framework.views import APIView
+
+from .models import Listing
+from .serializers import ListingSerializer, SellerFieldsMixin
+from .validators import validate_listing_image
+
+logger = logging.getLogger(__name__)
+
+MAX_RESEARCH_ATTEMPTS = 3
+PUBLISH_REQUIRED = ("title", "category", "condition", "price", "location", "image", "phone")
+# Fields the AI may fill. Never phone/whatsapp/status/owner/consent.
+AI_WRITABLE_FIELDS = ("title", "description", "category", "location", "condition", "brand",
+                      "age_months", "price", "price_source")
+PRIVATE_KEYS = {"phone", "whatsapp"}
+
+
+class DraftSerializer(SellerFieldsMixin, serializers.ModelSerializer):
+    require_listing_fields = False
+    # The owner may read back their own numbers on their own draft.
+    phone = serializers.CharField(required=False, allow_blank=True, max_length=20)
+    whatsapp = serializers.CharField(required=False, allow_blank=True, max_length=20)
+    missing_for_publish = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Listing
+        fields = ("id", "title", "description", "price", "category", "location", "condition", "brand",
+                  "age_months", "image", "phone", "whatsapp", "contact_consent", "price_source",
+                  "status", "research_attempts", "has_phone", "has_whatsapp", "has_contact",
+                  "missing_for_publish", "created_at")
+        read_only_fields = ("research_attempts", "created_at")
+
+    def validate_image(self, value):
+        return validate_listing_image(value)
+
+    def get_missing_for_publish(self, obj):
+        return missing_for_publish(obj)
+
+
+def missing_for_publish(listing):
+    missing = [f for f in PUBLISH_REQUIRED if not getattr(listing, f)]
+    if listing.price is not None and listing.price <= 0:
+        missing.append("price")
+    return sorted(set(missing), key=PUBLISH_REQUIRED.index)
+
+
+def owner_drafts(user):
+    return Listing.objects.filter(owner=user, status=Listing.Status.DRAFT)
+
+
+class DraftListCreateView(generics.ListCreateAPIView):
+    permission_classes = (permissions.IsAuthenticated,)
+    serializer_class = DraftSerializer
+
+    def get_queryset(self):
+        return owner_drafts(self.request.user).order_by("-created_at")
+
+    def perform_create(self, serializer):
+        serializer.save(owner=self.request.user, status=Listing.Status.DRAFT)
+
+
+class DraftDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """Another user's draft is a 404: it doesn't exist for them."""
+    permission_classes = (permissions.IsAuthenticated,)
+    serializer_class = DraftSerializer
+
+    def get_queryset(self):
+        return owner_drafts(self.request.user)
+
+
+class DraftPublishView(APIView):
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def post(self, request, pk):
+        with transaction.atomic():
+            draft = get_object_or_404(owner_drafts(request.user).select_for_update(), pk=pk)
+            missing = missing_for_publish(draft)
+            if missing:
+                return Response({"error": {"code": "incomplete", "message": "Fill in the missing details first.",
+                                           "missing": missing}}, status=status.HTTP_400_BAD_REQUEST)
+            draft.status = Listing.Status.PUBLISHED
+            draft.save(update_fields=["status"])
+        return Response(ListingSerializer(draft, context={"request": request}).data, status=status.HTTP_200_OK)
+
+
+def consume_research_attempt(listing_id, user):
+    """Atomically take one research attempt. Returns the new count, or None if exhausted."""
+    updated = (owner_drafts(user).filter(pk=listing_id, research_attempts__lt=MAX_RESEARCH_ATTEMPTS)
+               .update(research_attempts=F("research_attempts") + 1))
+    if not updated:
+        return None
+    return Listing.objects.values_list("research_attempts", flat=True).get(pk=listing_id)
+
+
+class ResearchAttemptView(APIView):
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def post(self, request, pk):
+        get_object_or_404(owner_drafts(request.user), pk=pk)
+        used = consume_research_attempt(pk, request.user)
+        if used is None:
+            return Response({"error": {"code": "research_exhausted",
+                                       "message": "You've used all 3 price checks. Set your own price instead.",
+                                       "max": MAX_RESEARCH_ATTEMPTS}}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+        return Response({"research_attempts": used, "remaining": MAX_RESEARCH_ATTEMPTS - used,
+                         "max": MAX_RESEARCH_ATTEMPTS})
+
+
+# --- POST /api/seller/step: proxy to the stateless AI graph ---------------------------
+
+class SellerStepThrottle(UserRateThrottle):
+    scope = "seller_step"
+
+    def get_rate(self):
+        return os.getenv("SELLER_STEP_RATE", "30/min")
+
+
+def ai_seller_url():
+    base = os.getenv("FLASK_AI_URL", "http://127.0.0.1:5001").rstrip("/")
+    for suffix in ("/v2/chat", "/chat"):
+        if base.endswith(suffix):
+            base = base[: -len(suffix)]
+    return f"{base}/v2/seller/step"
+
+
+def seller_timeout():
+    try:
+        value = float(os.getenv("AI_CHAT_TIMEOUT_SECONDS", "25"))
+    except ValueError:
+        return 25.0
+    return value if value > 0 else 25.0
+
+
+def state_for_ai(draft):
+    """The AI's view of the draft: agent_state plus DB-authoritative facts, minus numbers."""
+    state = dict(draft.agent_state or {})
+    fields = {k: v for k, v in dict(state.get("fields") or {}).items() if k not in PRIVATE_KEYS}
+    fields["has_phone"] = bool(draft.phone)
+    fields["has_whatsapp"] = bool(draft.whatsapp or draft.phone)
+    fields["has_photo"] = bool(draft.image)
+    state["fields"] = fields
+    state["research_attempts"] = draft.research_attempts
+    return state
+
+
+def scrub(state):
+    """Never store numbers in agent_state, even if the AI echoes them."""
+    if not isinstance(state, dict):
+        return {}
+    clean = {k: v for k, v in state.items() if k not in PRIVATE_KEYS}
+    if isinstance(clean.get("fields"), dict):
+        clean["fields"] = {k: v for k, v in clean["fields"].items() if k not in PRIVATE_KEYS}
+    return clean
+
+
+def wants_research(event):
+    return event.get("type") == "research" or (event.get("type") == "reject" and event.get("choice") == "retry")
+
+
+class SellerStepView(APIView):
+    permission_classes = (permissions.IsAuthenticated,)
+    throttle_classes = (SellerStepThrottle,)
+
+    def post(self, request):
+        event = request.data.get("event")
+        if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+            return Response({"error": {"code": "bad_request", "message": "event {type, ...} is required"}},
+                            status=status.HTTP_400_BAD_REQUEST)
+        event = {k: v for k, v in event.items() if k not in PRIVATE_KEYS}
+        draft_id = request.data.get("draft_id")
+        if draft_id in (None, ""):
+            draft = Listing.objects.create(owner=request.user, status=Listing.Status.DRAFT)
+        else:
+            try:
+                draft = owner_drafts(request.user).get(pk=int(draft_id))
+            except (ValueError, TypeError, Listing.DoesNotExist):
+                return Response({"error": {"code": "not_found", "message": "Draft not found."}},
+                                status=status.HTTP_404_NOT_FOUND)
+
+        request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+        consumed = 0
+        if wants_research(event):
+            if consume_research_attempt(draft.pk, request.user) is None:
+                event = {"type": "research_exhausted"}
+            else:
+                consumed += 1
+        try:
+            ai = self._call_ai(request, draft, event, request_id)
+            # The graph may ask Django for research mid-turn (ADR 0003 + Architect):
+            # take an attempt first, or tell it the attempts are used up.
+            asked = ai.get("event") if isinstance(ai.get("event"), dict) else {}
+            if asked.get("type") == "research":
+                draft.agent_state = scrub(ai.get("state"))
+                draft.save(update_fields=["agent_state"])
+                if consume_research_attempt(draft.pk, request.user) is None:
+                    follow_up = {"type": "research_exhausted"}
+                else:
+                    consumed += 1
+                    follow_up = {"type": "research"}
+                ai = self._call_ai(request, draft, follow_up, request_id)
+        except requests.Timeout:
+            self._refund(draft, consumed)
+            return self._error(draft, "ai_timeout", "The assistant is taking too long. Please try again.",
+                               status.HTTP_504_GATEWAY_TIMEOUT, request_id)
+        except (requests.RequestException, ValueError) as exc:
+            self._refund(draft, consumed)
+            logger.warning("[%s] seller step failed: %s", request_id, exc)
+            return self._error(draft, "ai_unavailable", "The assistant is unavailable right now. "
+                               "You can still fill in the form yourself.", status.HTTP_503_SERVICE_UNAVAILABLE,
+                               request_id)
+
+        new_state = scrub(ai.get("state"))
+        self._apply_ai_fields(draft, new_state.get("fields") or {})
+        draft.agent_state = new_state
+        draft.save()
+        return Response({
+            "draft_id": draft.pk,
+            "node": new_state.get("node"),
+            "reply": ai.get("reply"),
+            "card": ai.get("card"),
+            "proposal": ai.get("proposal"),
+            "actions": ai.get("actions") or [],
+            "draft": DraftSerializer(draft, context={"request": request}).data,
+        })
+
+    def _call_ai(self, request, draft, event, request_id):
+        draft.refresh_from_db()
+        payload = {"user_id": request.user.id, "draft_id": draft.pk, "state": state_for_ai(draft), "event": event}
+        headers = {"X-Request-ID": request_id}
+        if os.getenv("INTERNAL_API_TOKEN"):  # the AI service checks it (ADR 0002)
+            headers["Authorization"] = f"Bearer {os.getenv('INTERNAL_API_TOKEN')}"
+        resp = requests.post(ai_seller_url(), json=payload, timeout=seller_timeout(), headers=headers)
+        resp.raise_for_status()
+        ai = resp.json()
+        if not isinstance(ai, dict):
+            raise ValueError("AI returned a non-object")
+        return ai
+
+    def _refund(self, draft, consumed):
+        """A failed AI call shouldn't cost the seller one of their 3 price checks."""
+        if consumed:
+            Listing.objects.filter(pk=draft.pk, research_attempts__gte=consumed).update(
+                research_attempts=F("research_attempts") - consumed)
+
+    def _apply_ai_fields(self, draft, fields):
+        data = {k: fields[k] for k in AI_WRITABLE_FIELDS if k in fields and fields[k] not in (None, "")}
+        if not data:
+            return
+        ser = DraftSerializer(draft, data=data, partial=True)
+        if ser.is_valid():
+            for key, value in ser.validated_data.items():
+                setattr(draft, key, value)
+        else:  # keep the valid ones; the AI re-asks for the rest
+            for key in data:
+                if key not in ser.errors:
+                    single = DraftSerializer(draft, data={key: data[key]}, partial=True)
+                    if single.is_valid():
+                        setattr(draft, key, single.validated_data[key])
+
+    def _error(self, draft, code, message, http_status, request_id):
+        return Response({"draft_id": draft.pk, "reply": message,
+                         "error": {"code": code, "message": message, "request_id": request_id,
+                                   "retryable": True}}, status=http_status)

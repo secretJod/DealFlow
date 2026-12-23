@@ -1,0 +1,22 @@
+# AI Seller Assistant: drafts, publish, step proxy (#108, ADR 0003)
+
+All endpoints need JWT. Another user's draft is a **404**.
+
+| Method | Path | What it does |
+|---|---|---|
+| GET / POST | `/api/listings/drafts/` | List my drafts / create one (every field optional) |
+| GET / PATCH / DELETE | `/api/listings/drafts/<id>/` | Field-by-field edit (JSON or multipart). Same validation as listings: price > 0, Indian mobile → E.164, choices, and images through the upload validator (#80). The owner can read back their own `phone` and `whatsapp`. `missing_for_publish` lists what's still needed. |
+| POST | `/api/listings/drafts/<id>/publish/` | **Explicit** publish (the Publish button only). 400 `{error:{code:"incomplete", missing:[...]}}` until title, category, condition, price, location, image and phone are set. Returns the public listing (no numbers). |
+| POST | `/api/listings/drafts/<id>/research-attempts/` | Takes one price-research attempt, atomically. `{research_attempts, remaining, max:3}`; 429 `research_exhausted` after 3. |
+| POST | `/api/seller/step` | `{draft_id?, event}` → AI `/v2/seller/step`. Creates the draft on the first call. Response: `{draft_id, node, reply, card, proposal, actions, draft}`. Throttled at `SELLER_STEP_RATE` (30/min). |
+| POST | `/api/internal/search-usage/` | AI only (`Authorization: Bearer $INTERNAL_API_TOKEN`). `{calls:1..3}` → `{allowed, used, limit}`. An atomic per-month counter, `SEARCH_MONTHLY_LIMIT` (default 900). Denies when used + calls > limit; fails closed when no token is set. |
+
+## Step proxy rules
+- The AI receives `{user_id, draft_id, state, event}`. `state` is the saved `agent_state` plus DB facts (`research_attempts`, `fields.has_phone`, `has_whatsapp`, `has_photo`).
+- **Phone and WhatsApp numbers never reach the AI** and are stripped from `agent_state` even if the AI echoes them. The frontend PATCHes them straight to the draft.
+- Fields the AI returns in `state.fields` are applied only for title, description, category, location, condition, brand, age_months, price and price_source, and only if they validate. The AI can never set status, consent or numbers, and can never publish.
+- Research attempts:
+  - An incoming `{type:"research"}` or `{type:"reject", choice:"retry"}` takes an attempt first; when none are left, the AI gets `{type:"research_exhausted"}` instead.
+  - If the AI's response carries `event:{type:"research"}`, Django takes an attempt and calls the AI once more with `research` or `research_exhausted`.
+  - An attempt is refunded if the AI call fails.
+- Errors: 504 `ai_timeout` and 503 `ai_unavailable`, each with a friendly `reply`. The timeout comes from `AI_CHAT_TIMEOUT_SECONDS` (25).
