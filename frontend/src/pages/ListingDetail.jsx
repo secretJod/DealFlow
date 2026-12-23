@@ -7,6 +7,8 @@ import { useAssistant } from "../context/AssistantContext";
 import { formatPrice, timeAgo } from "../lib/format";
 import { Badge, Button, Card, EmptyState, Icon, Skeleton } from "../components/ui";
 import ConfirmDelete from "../components/ConfirmDelete";
+import ContactReveal from "../components/ContactReveal";
+import { contactFlags } from "../api/seller";
 
 function ListingDetail() {
   const { id } = useParams();
@@ -104,12 +106,18 @@ function ListingDetail() {
                     <Icon name="trash" size={16} /> Delete
                   </Button>
                 </>
-              ) : contactHref ? (
-                <Button size="lg" className="w-full" onClick={() => window.location.assign(contactHref)}>
-                  <Icon name="mail" size={18} /> Contact seller
-                </Button>
               ) : (
-                <p className="text-sm text-muted">The seller hasn't shared contact details.</p>
+                <>
+                  <ContactReveal listing={l} />
+                  {contactHref && (
+                    <Button size="lg" variant={contactFlags(l).phone || contactFlags(l).whatsapp ? "secondary" : "primary"} className="w-full" onClick={() => window.location.assign(contactHref)}>
+                      <Icon name="mail" size={18} /> Email seller
+                    </Button>
+                  )}
+                  {!contactHref && !contactFlags(l).phone && !contactFlags(l).whatsapp && (
+                    <p className="text-sm text-muted">The seller hasn't shared contact details.</p>
+                  )}
+                </>
               )}
               {!isOwner && (
                 <Button variant="secondary" className="w-full" onClick={() => openAssistant(`Is "${l.title}" at ${formatPrice(l.price)} in ${l.location || "my city"} a fair price? Show me similar listings.`)}>

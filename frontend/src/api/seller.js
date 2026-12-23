@@ -145,7 +145,7 @@ export const contactFlags = (listing) => ({
 export async function revealContact(listingId) {
   if (USE_MOCK) {
     await new Promise((r) => setTimeout(r, 500));
-    return { phone: "+91 98765 43210", whatsapp: "+919876543210", _mock: true };
+    return { phone: "+919876543210", whatsapp: "+919876543210", whatsapp_url: "https://wa.me/919876543210", _mock: true };
   }
   const { data } = await api.get(`/api/listings/${listingId}/contact/`, { headers: authHeaders() });
   return data;
