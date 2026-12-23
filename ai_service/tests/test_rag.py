@@ -165,3 +165,21 @@ def test_price_stats_median_and_quartiles():
 
 def test_price_stats_empty():
     assert rag.price_stats([]) is None
+
+
+def test_fastembed_cross_encoder_adapter_keeps_predict_interface():
+    enc = rag.FastEmbedCrossEncoder.__new__(rag.FastEmbedCrossEncoder)
+
+    class Model:
+        def rerank_pairs(self, pairs):
+            self.pairs = pairs
+            return iter([1.5, -2.0])
+
+    enc._model = Model()
+    assert enc.predict([("q", "a"), ("q", "b")]) == [1.5, -2.0]
+    assert enc._model.pairs == [("q", "a"), ("q", "b")]
+    assert enc.predict([]) == []
+
+
+def test_reranker_model_name_maps_to_onnx_export():
+    assert rag.FASTEMBED_RERANK_NAMES["cross-encoder/ms-marco-MiniLM-L-6-v2"] == "Xenova/ms-marco-MiniLM-L-6-v2"

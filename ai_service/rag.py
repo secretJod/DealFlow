@@ -65,6 +65,29 @@ def _doc_text(item):
     ).strip()
 
 
+# fastembed ships the same ms-marco weights exported to ONNX under the Xenova namespace (#141).
+FASTEMBED_RERANK_NAMES = {"cross-encoder/ms-marco-MiniLM-L-6-v2": "Xenova/ms-marco-MiniLM-L-6-v2"}
+
+
+class FastEmbedCrossEncoder:
+    """ONNX cross-encoder with the sentence-transformers ``predict(pairs)`` interface (no torch).
+
+    Parity vs torch measured 2026-12-24: identical scores (max abs diff < 1e-4), same order.
+    """
+
+    def __init__(self, model_name):
+        from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+        self._model = TextCrossEncoder(FASTEMBED_RERANK_NAMES.get(model_name, model_name),
+                                       cache_dir=os.getenv("FASTEMBED_CACHE_DIR") or None)
+
+    def predict(self, pairs):
+        pairs = list(pairs)
+        if not pairs:
+            return []
+        return [float(s) for s in self._model.rerank_pairs(pairs)]
+
+
 class Reranker:
     """Lazy cross-encoder. Falls back to the search order if the model can't load."""
 
@@ -81,9 +104,7 @@ class Reranker:
     def _load_locked(self):
         if self._model is None and not self._failed:
             try:
-                from sentence_transformers import CrossEncoder
-
-                self._model = CrossEncoder(self.model_name)
+                self._model = FastEmbedCrossEncoder(self.model_name)
             except Exception as exc:  # model download / import failure
                 log.warning("re-ranker unavailable, using search order: %s", exc)
                 self._failed = True

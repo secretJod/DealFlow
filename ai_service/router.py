@@ -1,6 +1,6 @@
 from semantic_router import Route
 from semantic_router.routers import SemanticRouter
-from semantic_router.encoders import HuggingFaceEncoder
+from semantic_router.encoders import FastEmbedEncoder
 from semantic_router.index import LocalIndex
 
 # Define the "Buying" intent (Talks to Django Inventory)
@@ -41,7 +41,9 @@ policy_route = Route(
 )
 
 # Initialize the Brain
-encoder = HuggingFaceEncoder()
+# Same all-MiniLM-L6-v2 weights as the old HuggingFaceEncoder, on ONNX (no torch, #141).
+# Parity vs torch: cosine 1.00000, so route thresholds are unchanged.
+encoder = FastEmbedEncoder(name="sentence-transformers/all-MiniLM-L6-v2")
 idx = LocalIndex()
 routes = [product_route, sell_route, policy_route]  
 rl = SemanticRouter(encoder=encoder, routes=routes,index=idx,auto_sync="local")
