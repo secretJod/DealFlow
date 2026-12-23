@@ -137,3 +137,23 @@ class EmbeddingPipelineTests(TestCase):
     def test_embed_query_adds_bge_instruction(self):
         embeddings.embed_query("road bike")
         self.assertEqual(self.encoder.texts[-1], embeddings.QUERY_INSTRUCTION + "road bike")
+
+
+import os as _os
+import unittest as _unittest
+
+
+@_unittest.skipUnless(_os.getenv("RUN_MODEL_TESTS"), "set RUN_MODEL_TESTS=1 to download and run the real model")
+class RealFastEmbedModelTests(_unittest.TestCase):
+    """Real bge-small via fastembed: 384-d, unit length, and sensible similarity."""
+
+    def test_real_model(self):
+        from src.listings.embeddings import FastEmbedEncoder, QUERY_INSTRUCTION
+
+        enc = FastEmbedEncoder("BAAI/bge-small-en-v1.5")
+        phone, bike, query = enc.encode(["iPhone 13 128GB blue, Mobiles, Pune",
+                                         "Royal Enfield Classic 350, Bikes, Bengaluru",
+                                         QUERY_INSTRUCTION + "iphone under 50000"])
+        self.assertEqual(len(phone), 384)
+        self.assertAlmostEqual(float((phone ** 2).sum()) ** 0.5, 1.0, places=4)
+        self.assertGreater(float(query @ phone), float(query @ bike))
