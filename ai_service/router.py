@@ -116,7 +116,7 @@ class FastEmbedDenseEncoder(DenseEncoder):
         super().__init__(**data)
         from fastembed import TextEmbedding
 
-        self._model = TextEmbedding(model_name=self.name, cache_dir=os.getenv("FASTEMBED_CACHE_DIR") or None)
+        self._model = TextEmbedding(model_name=self.name, cache_dir=os.getenv("FASTEMBED_CACHE_DIR") or os.getenv("FASTEMBED_CACHE_PATH") or None)
 
     def __call__(self, docs: List[Any]) -> List[List[float]]:
         return [vector.tolist() for vector in self._model.embed([str(d) for d in docs])]
