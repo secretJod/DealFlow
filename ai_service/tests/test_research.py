@@ -256,3 +256,10 @@ def test_django_budget_denies_on_error_and_respects_allowed():
         return Resp()
     assert RealDjangoBudget(django_url="http://d", http=ok).reserve(2) is True
     assert seen == {"url": "http://d/api/internal/search-usage/", "json": {"calls": 2}}
+
+
+def test_max_calls_per_attempt_env_caps_web_calls(monkeypatch):
+    monkeypatch.setattr(R, "MAX_CALLS_PER_ATTEMPT", 1)
+    provider, budget = FakeProvider({"used price": USED}), Budget(True)
+    R.research({"title": "iPhone 13"}, provider=provider, comparables=comparables_stub([]), budget=budget)
+    assert len(provider.calls) == 1 and budget.asked == [1]

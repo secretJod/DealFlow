@@ -19,12 +19,13 @@ import requests
 
 WEB_TIMEOUT = float(os.getenv("SEARCH_TIMEOUT_SECONDS", "4"))
 COMPARABLES_TIMEOUT = float(os.getenv("COMPARABLES_TIMEOUT_SECONDS", "3"))
-CACHE_TTL = float(os.getenv("SEARCH_CACHE_TTL_SECONDS", str(24 * 3600)))
+CACHE_TTL = float(os.getenv("SEARCH_CACHE_TTL_HOURS", "24")) * 3600
 CACHE_MAX = 512
 MIN_PRICE, MAX_PRICE = 100, 100_000_000
 MIN_POINTS = 3
 # Web search has a monthly quota: only search when our own comparables are thin (ADR 0003 §5).
 COMPARABLES_ENOUGH = int(os.getenv("COMPARABLES_ENOUGH", "5"))
+MAX_CALLS_PER_ATTEMPT = int(os.getenv("SEARCH_MAX_CALLS_PER_ATTEMPT", "3"))
 
 CONDITION_FACTOR = {"new": 1.0, "like_new": 0.9, "good": 0.8, "fair": 0.65, "poor": 0.5}
 
@@ -264,7 +265,7 @@ def research(details: dict, *, provider: SearchProvider | None = None,
     elif len(cmp_points) >= COMPARABLES_ENOUGH:
         web_skipped = "enough_comparables"
     else:
-        queries = [used_q, new_q]
+        queries = [used_q, new_q][:max(0, MAX_CALLS_PER_ATTEMPT)]
         is_cached = getattr(provider, "is_cached", lambda q: False)
         paid = [q for q in queries if not is_cached(q)]
         if paid and not budget.reserve(len(paid)):
@@ -272,9 +273,10 @@ def research(details: dict, *, provider: SearchProvider | None = None,
         else:
             web_calls = len(paid)
             with ThreadPoolExecutor(max_workers=2) as pool:
-                f_used = pool.submit(safe, "web_used", provider.search, used_q)
-                f_new = pool.submit(safe, "web_new", provider.search, new_q)
-                used, new = f_used.result(), f_new.result()
+                f_used = pool.submit(safe, "web_used", provider.search, used_q) if used_q in queries else None
+                f_new = pool.submit(safe, "web_new", provider.search, new_q) if new_q in queries else None
+                used = f_used.result() if f_used else []
+                new = f_new.result() if f_new else []
 
     factor = CONDITION_FACTOR.get(details.get("condition") or "good", 0.8)
     points = list(cmp_points) + _web_points(used, "web_used")
