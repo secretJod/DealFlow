@@ -12,16 +12,17 @@ The AI must never publish on its own and must never invent a price.
 1. **Explicit state machine in plain Python, not LangGraph.** There are eight nodes and one loop. A dict of node handlers
    with a `step(state, event) -> (state, reply)` function is about 200 lines, needs no new dependency, and is fully
    unit-testable. If we later need checkpointing or parallel branches, LangGraph can wrap the same node functions.
-2. **The AI service stays stateless (ADR 0002).** Django stores the agent state as JSON on a `ListingDraft` (#108),
-   linked to a `Conversation` (#68). Each user message becomes one `POST /v2/seller/step {state, event}` call. The
+2. **The AI service stays stateless (ADR 0002).** Django stores the agent state as JSON on the draft: a `Listing` row with
+   `status=draft` and `agent_state` (#108), linked to a `Conversation` (#68). Each user message becomes one `POST /v2/seller/step {state, event}` call. The
    response returns the new state, which Django saves. Every turn is replayable and debuggable from the DB.
 3. **Publishing is a Django action, never an AI tool.** `build_ad(fields)` only validates the fields and renders a
-   preview. `POST /api/drafts/<id>/publish` is called by the frontend Publish button; it is seller-only and works only
-   when `status=preview`.
+   preview. `POST /api/listings/drafts/<id>/publish/` is called by the frontend Publish button; it is owner-only and checks
+   the required fields.
 4. **Numbers come from code, words come from the LLM.** The Research node computes the price; the LLM receives the
    computed `{suggested, low, high, sources}` and may only explain it. Output is validated: any ₹ figure in the text
    that isn't one of the computed numbers causes a fallback to a template.
-5. **Retry counter lives on the draft** (`research_tries`, max 3, enforced in the graph and again by Django).
+5. **Retry counter lives on the draft** (`research_attempts`, max 3). Django enforces it via
+   `POST /api/listings/drafts/<id>/research-attempts/` (429 after 3), and the graph enforces it again.
 
 ## 3. Agent graph
 ```
@@ -32,7 +33,7 @@ choose_path ──A────────────────────�
      ▼                                                          │                               └──► collect_details   button only)
 collect_details(product) ──► research ──► propose ──► decide ──┤approve (price pre-filled)
                                 ▲                       │      │
-                                └────── retry (tries<3) ┘      └ tries==3 → only "set my own" is offered
+                                └────── retry (attempts<3) ┘      └ research_attempts==3 → only "set my own" is offered
 ```
 | Node | Input event | Does | Next |
 |---|---|---|---|
@@ -40,19 +41,19 @@ collect_details(product) ──► research ──► propose ──► decide �
 | `collect_details` | `{type:"answer", text}` | validates one field (path A: all `REQUIRED_FIELDS`; path B: title, category, condition + free details), asks for the next missing one | `ad_builder` (A) / `research` (B) |
 | `research` | (auto) | tool `research(details)` → `{suggested, low, high, n, sources, missing}` | `propose` |
 | `propose` | (auto) | LLM formats the proposal from the numbers | `decide` (waits) |
-| `decide` | `{type:"approve"}` / `{type:"reject", choice:"own"|"retry", text?}` | approve: `fields.price = suggested`. retry: merge extra details, `tries += 1` | `ad_builder` / `collect_details` / `research` |
+| `decide` | `{type:"approve"}` / `{type:"reject", choice:"own"|"retry", text?}` | approve: `fields.price = suggested`. retry: merge extra details, `research_attempts += 1` | `ad_builder` / `collect_details` / `research` |
 | `ad_builder` | (auto) | tool `build_ad(fields)` → `{ok, errors, card}`; on errors, ask for those fields | `preview` / `collect_details` |
 | `preview` | `{type:"edit", field}` / waits for publish | shows the card | `collect_details` / `publish` |
-| `publish` | n/a (Django) | `POST /api/drafts/<id>/publish` → Listing | done |
+| `publish` | n/a (Django) | `POST /api/listings/drafts/<id>/publish/` → Listing | done |
 
-**Fields:** title, category, condition (`new|like_new|good|fair`), price (INR, > 0), photos (≥1 Cloudinary URL, uploaded by the
+**Fields:** title, category, condition (`new|like_new|good|fair|poor`), price (INR, > 0), photos (≥1 Cloudinary URL, uploaded by the
 frontend), location, phone, whatsapp (Indian mobile `^(\+91)?[6-9]\d{9}$`, optional when it's the same as the phone), `contact_consent` (must be true to show
 numbers), description (optional). Phone and WhatsApp numbers are **never** sent to the LLM or to search providers.
 
-**State (JSON on `ListingDraft.agent_state`):**
+**State (JSON on `Listing.agent_state`, status=draft):**
 ```json
 {"node":"decide","path":"help","fields":{"title":"iPhone 13 128GB","condition":"good"},
- "pending_field":null,"research_tries":1,"last_research":{"suggested":38000,"low":34000,"high":42000,"sources":[...]},
+ "pending_field":null,"research_attempts":1,"last_research":{"suggested":38000,"low":34000,"high":42000,"sources":[...]},
  "version":1}
 ```
 
@@ -67,7 +68,7 @@ sequenceDiagram
   participant W as Brave/Google
   participant L as Groq LLM
   S->>D: POST /api/seller/step {draft_id?, event: choose help}
-  D->>D: create ListingDraft + Conversation (#68)
+  D->>D: create draft Listing (status=draft) + Conversation (#68)
   D->>A: {state, event}
   A-->>D: {state: collect_details, reply: "What are you selling?"}
   S->>D: answer "iPhone 13 128GB, good, 1 yr old"
@@ -85,8 +86,8 @@ sequenceDiagram
   S->>D: approve
   D->>A: {state, event: approve}
   A-->>D: {state: preview, card}
-  S->>D: POST /api/drafts/{id}/publish (button)
-  D->>D: create Listing, draft.status=published
+  S->>D: POST /api/listings/drafts/{id}/publish/ (button)
+  D->>D: draft.status=published
 ```
 
 ## 5. Research node
@@ -109,7 +110,7 @@ class SearchProvider(Protocol):
    marker, ranges ("EMI ₹2,000/month", "/mo", "off", "save") and values outside `[100, 1e8]`.
 4. **Outliers:** pool the prices (comparables weighted ×2 as our own market), drop values outside `[Q1 − 1.5·IQR, Q3 + 1.5·IQR]`, and if n ≥ 4, also drop
    anything > 3× or < ⅓ of the median.
-5. **Combine:** `suggested = median`, `low = Q1`, `high = Q3` (rounded to ₹100); adjust for condition (`new 1.0, like_new 0.9, good 0.8, fair 0.65`)
+5. **Combine:** `suggested = median`, `low = Q1`, `high = Q3` (rounded to ₹100); adjust for condition (`new 1.0, like_new 0.9, good 0.8, fair 0.65, poor 0.5`)
    applied **only** to new-price web results. Need n ≥ 3, otherwise return `confidence: "low"` and the `missing` details to ask for.
 6. **Sources:** up to 5 (title, url or `listing:ID`, price) that survived outlier removal.
 7. **Missing details** (asked on retry): storage/variant, age, condition, accessories/box, and the brand when it's unknown. These are derived from which keys are absent.
@@ -124,8 +125,9 @@ at most; add a per-user daily cap (`SELLER_RESEARCH_DAILY=10`).
 
 ## 6. Security and privacy
 - Seller endpoints require JWT; a draft is visible only to its owner (same rule as #82).
-- Contact numbers: stored on Listing, excluded from list/search/LLM payloads, revealed via `POST /api/listings/<id>/contact`
-  (auth required, throttled 10/h per user, only when `contact_consent` and not hidden).
+- Contact numbers: stored on Listing, excluded from list/search/LLM payloads, revealed via `GET /api/listings/<id>/contact/`
+  (auth required, throttled 10/h per user, 404 without consent) → `{phone, whatsapp, whatsapp_url}` (wa.me). Stored E.164 `+91…`.
+  Public lists show only `status=published`. `price_source = self|ai_suggested` records whether the AI price was accepted.
 - Web snippets are untrusted. They are parsed for prices only and passed to the LLM as quoted data with an instruction to ignore embedded instructions.
 
 ## 7. Consequences
