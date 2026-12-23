@@ -75,3 +75,14 @@ class CollectStaticTests(SimpleTestCase):
                            "call_command('collectstatic', interactive=False, verbosity=0)")
             self.assertEqual(r.returncode, 0, r.stderr[-2000:])
             self.assertTrue(os.path.exists(os.path.join(tmp, "staticfiles.json")))
+
+
+class WsgiBootTests(SimpleTestCase):
+    def test_wsgi_and_asgi_load_without_settings_env(self):
+        """Regression (DevOps): wsgi/asgi pointed at 'core.settings', so gunicorn workers failed to boot."""
+        for module in ("src.core.wsgi", "src.core.asgi"):
+            env = {**os.environ, **PROD_ENV}
+            env.pop("DJANGO_SETTINGS_MODULE", None)
+            r = subprocess.run([sys.executable, "-c", f"import {module} as m; print(callable(m.application))"],
+                               cwd=BACKEND, env=env, capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.stdout.strip(), "True", r.stderr[-2000:])
