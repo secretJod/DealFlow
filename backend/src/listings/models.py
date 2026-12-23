@@ -1,5 +1,7 @@
-from django.db import models
 from django.contrib.auth.models import User
+from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.search import SearchVector, SearchVectorField
+from django.db import models
 
 class Listing(models.Model):
     title = models.CharField(max_length=200)
@@ -11,6 +13,21 @@ class Listing(models.Model):
     # This connects the ad to a user
     owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name='listings')
     created_at = models.DateTimeField(auto_now_add=True)
+    # Full-text search document (#18), maintained by Postgres itself.
+    # Title/category weigh more than description/location.
+    search_vector = models.GeneratedField(
+        expression=(
+            SearchVector("title", weight="A", config="english")
+            + SearchVector("category", weight="B", config="english")
+            + SearchVector("description", weight="C", config="english")
+            + SearchVector("location", weight="D", config="english")
+        ),
+        output_field=SearchVectorField(),
+        db_persist=True,
+    )
+
+    class Meta:
+        indexes = [GinIndex(fields=["search_vector"], name="listing_search_vector_gin")]
 
     def __str__(self):
         return self.title

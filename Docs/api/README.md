@@ -27,6 +27,7 @@
 | GET | `/api/listings/{id}/` | none | Get one listing |
 | PUT / PATCH | `/api/listings/{id}/` | JWT ⚠️ | Update a listing (see known issues) |
 | DELETE | `/api/listings/{id}/` | JWT ⚠️ | Delete a listing (see known issues) |
+| GET | `/api/search` | none | Hybrid search: semantic + full-text, with filters (#18) |
 | POST | `/api/ai/chat/` | none | Chat with the AI assistant |
 | GET | `/admin/` | Django session | Django admin (not part of the public API) |
 | POST | `:5001/chat` | none | **Internal** Flask endpoint called by Django |
@@ -98,6 +99,43 @@ Public. 200 → Listing object. 404 → `{"detail": "No Listing matches the give
 
 ### `PUT | PATCH /api/listings/{id}/` and `DELETE /api/listings/{id}/`
 JWT required. PATCH takes any subset of the writable fields. 200 (PUT/PATCH), 204 (DELETE), 401 without a token, 404 for an unknown id.
+
+---
+
+## Search
+
+### `GET /api/search` (#18)
+Public (no auth; an invalid token is ignored). Also served at `/api/search/`.
+
+| Param | Required | Notes |
+|---|---|---|
+| `q` | yes | Free text, ≤300 chars. Supports web-search syntax for the full-text leg (`"exact phrase"`, `-exclude`, `or`) |
+| `limit` | no | 1–50, default 20 |
+| `category` | no | Exact match, case-insensitive |
+| `min_price` / `max_price` | no | Inclusive, ≥0. `min_price` must be ≤ `max_price` |
+| `location` | no | Partial match, case-insensitive (`pun` matches `Pune`) |
+
+Header `X-Request-ID` (optional) is logged and echoed back in the response.
+
+**200**, best first:
+```json
+{"results": [{"id": 7, "title": "Road bike", "description": "full text…", "price": "300.00",
+              "category": "Sports", "location": "Pune",
+              "image": "https://res.cloudinary.com/…", "image_url": "https://res.cloudinary.com/…",
+              "owner": "seller", "created_at": "2026-12-09T10:00:00Z", "score": 0.032787}],
+ "count": 1}
+```
+- `image` and `image_url` are the same absolute URL, or `null`.
+- `score` is the Reciprocal Rank Fusion score.
+
+**400**: validation errors (missing `q`, `limit` out of range, negative price, `min_price > max_price`).
+
+**How it ranks:**
+- The same filters are applied in SQL to two retrievers, each returning up to 100 candidates:
+  1. pgvector cosine distance on the listing embeddings (bge-small query vector, HNSW index; see [embeddings.md](../embeddings.md));
+  2. Postgres full-text (`websearch_to_tsquery` on a generated `tsvector` with a GIN index; title > category > description > location).
+- The two rankings are merged with RRF: `score = Σ 1/(60 + rank)`. A listing found by both retrievers ranks above one found by only one.
+- If the embedding model is unavailable, search falls back to full-text only and still returns 200.
 
 ---
 
