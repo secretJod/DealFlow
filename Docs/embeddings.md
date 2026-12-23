@@ -24,7 +24,7 @@ bge v1.5 expects search **queries** (not documents) to carry the instruction
 
 ## Deploy notes
 - **Runtime: fastembed (ONNX Runtime), no torch** (RAM budget, 2026-12-24). Same model, `BAAI/bge-small-en-v1.5`, served from the quantized ONNX export `Qdrant/bge-small-en-v1.5-onnx-Q` (~35 MB).
-- The first call downloads the model. Set `EMBEDDING_CACHE_DIR` and bake it into the image so production never downloads at runtime (DevOps).
+- The first call downloads the model. Set `EMBEDDING_CACHE_DIR` (falls back to `FASTEMBED_CACHE_DIR`, which the image sets to `/opt/models`) and bake it into the image so production never downloads at runtime (DevOps).
 - **Parity with the old torch vectors** (12 listings + 8 queries, incl. Hindi): cosine **min 0.9999977**, max element difference 5.3e-4. Search top-3 was identical for 8/8 queries, including fastembed queries against vectors stored by torch. **Stored embeddings stay valid; no re-embed is needed.**
 - Measured on macOS arm64:
 

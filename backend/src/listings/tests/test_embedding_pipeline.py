@@ -157,3 +157,25 @@ class RealFastEmbedModelTests(_unittest.TestCase):
         self.assertEqual(len(phone), 384)
         self.assertAlmostEqual(float((phone ** 2).sum()) ** 0.5, 1.0, places=4)
         self.assertGreater(float(query @ phone), float(query @ bike))
+
+
+class EmbeddingCacheDirSettingTests(_unittest.TestCase):
+    """EMBEDDING_CACHE_DIR falls back to FASTEMBED_CACHE_DIR (what the Docker image sets)."""
+
+    def _setting(self, **env):
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        full = {k: v for k, v in _os.environ.items() if k not in ("EMBEDDING_CACHE_DIR", "FASTEMBED_CACHE_DIR")}
+        full.update({"DJANGO_DEBUG": "True", "DJANGO_SETTINGS_MODULE": "src.core.settings", **env})
+        code = "from django.conf import settings; print(repr(settings.EMBEDDING_CACHE_DIR))"
+        out = subprocess.run([sys.executable, "-c", "import django; django.setup(); " + code],
+                             cwd=Path(__file__).resolve().parents[3], env=full,
+                             capture_output=True, text=True, timeout=120)
+        return out.stdout.strip()
+
+    def test_fallback_order(self):
+        self.assertEqual(self._setting(), "''")
+        self.assertEqual(self._setting(FASTEMBED_CACHE_DIR="/opt/models"), "'/opt/models'")
+        self.assertEqual(self._setting(EMBEDDING_CACHE_DIR="/x", FASTEMBED_CACHE_DIR="/opt/models"), "'/x'")
