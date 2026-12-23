@@ -1,0 +1,150 @@
+# DealFlow production blueprint (#85). Prepared only: NOT applied.
+# DevOps applies it after the client says "go" (Docs/deploy/RUNBOOK.md).
+#
+# Secrets are never in this file: every `sync: false` value is entered in the Render
+# dashboard when the blueprint is first applied. Names and meaning: Docs/deploy/ENV.md.
+# autoDeploy is off on purpose: production changes only through a DevOps manual deploy.
+
+envVarGroups:
+  - name: dealflow-shared
+    envVars:
+      # Same value on backend and AI service (Flask <-> Django internal auth, #62).
+      - key: INTERNAL_API_TOKEN
+        generateValue: true
+
+services:
+  # ---------------------------------------------------------------- backend (Django)
+  - type: web
+    name: dealflow-backend
+    runtime: docker
+    plan: standard            # 1 CPU / 2 GB: torch + bge-small embeddings (#64)
+    region: singapore         # must match the Neon region (client to confirm)
+    branch: main
+    autoDeploy: false
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health/
+    # Migrations on Neon's DIRECT (non-pooled) URL: PgBouncer transaction pooling and
+    # DDL/advisory locks don't mix. collectstatic runs at image build (#93).
+    preDeployCommand: sh -c 'DATABASE_URL="$DATABASE_URL_DIRECT" python manage.py migrate --noinput'
+    envVars:
+      - fromGroup: dealflow-shared
+      - key: PORT
+        value: "8000"
+      - key: DJANGO_DEBUG
+        value: "False"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_ALLOWED_HOSTS          # API custom domain + onrender.com host
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS          # frontend origin(s), https://...
+        sync: false
+      - key: DATABASE_URL                  # Neon POOLED url (-pooler host), sslmode=require
+        sync: false
+      - key: DATABASE_URL_DIRECT           # Neon DIRECT url, used only by preDeployCommand
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: FLASK_AI_URL                  # http://<dealflow-ai internal address>:5001/chat
+        sync: false
+      - key: AI_CHAT_TIMEOUT_SECONDS
+        value: "25"
+      - key: WEB_CONCURRENCY               # each worker loads torch + the model: keep at 2 on 2 GB
+        value: "2"
+      - key: GUNICORN_TIMEOUT              # must stay above AI_CHAT_TIMEOUT_SECONDS
+        value: "40"
+      - key: EMBEDDING_MODEL
+        value: BAAI/bge-small-en-v1.5
+      - key: EMBEDDINGS_ON_SAVE
+        value: "True"
+      - key: EMBEDDINGS_ASYNC
+        value: "True"
+      - key: SECURE_HSTS_PRELOAD           # opt-in only, hard to undo
+        value: "False"
+      - key: LOG_LEVEL
+        value: INFO
+      # Seller Assistant (#108): Tavily monthly quota counter lives in the Django DB.
+      # At the limit the AI service fails closed to comparables-only.
+      - key: SEARCH_MONTHLY_LIMIT
+        value: "900"
+
+  # ---------------------------------------------------------------- AI service (Flask)
+  - type: web
+    name: dealflow-ai
+    runtime: docker
+    plan: standard            # 2 GB: torch + router encoder + cross-encoder (512 MB OOMs)
+    region: singapore
+    branch: main
+    autoDeploy: false
+    rootDir: ai_service
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - fromGroup: dealflow-shared
+      - key: PORT
+        value: "5001"
+      - key: FLASK_DEBUG
+        value: "False"
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: DJANGO_URL                    # http://<dealflow-backend internal address>:8000
+        sync: false
+      - key: RAG_WARMUP                    # load the re-ranker at boot (warm-up)
+        value: "true"
+      - key: AI_DEADLINE_SECONDS
+        value: "22"
+      - key: GUNICORN_TIMEOUT              # must stay above AI_DEADLINE_SECONDS
+        value: "35"
+      # --- AI Seller Assistant research node (Phase 2A, ADR 0003) ---
+      # Client decision 2026-12-23: Tavily (1,000 free credits/month, no card).
+      # Exa / Serper / Brave are possible future providers behind the same interface.
+      - key: SEARCH_PROVIDER
+        value: tavily
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: TAVILY_SEARCH_DEPTH           # basic = 1 credit; advanced = 2 credits, only if needed
+        value: basic
+      - key: SEARCH_MAX_CALLS_PER_ATTEMPT  # cap; the code makes 2 per attempt (used + new price)
+        value: "3"
+      - key: SEARCH_TIMEOUT_SECONDS
+        value: "4"
+      - key: COMPARABLES_ENOUGH            # enough DealFlow comparables -> skip the web search
+        value: "5"
+      - key: SEARCH_CACHE_TTL_HOURS        # identical research queries reuse results for 24 h
+        value: "24"
+
+  # ---------------------------------------------------------------- frontend (static)
+  - type: web
+    name: dealflow-frontend
+    runtime: static
+    branch: main
+    autoDeploy: false
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    pullRequestPreviewsEnabled: false
+    routes:
+      - type: rewrite                      # SPA: let React Router handle deep links
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /assets/*                    # Vite assets are content-hashed
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+    envVars:
+      - key: VITE_API_URL                  # https://<api domain>, no trailing slash (baked in at build)
+        sync: false
