@@ -58,7 +58,7 @@ services:
     restart: unless-stopped
     mem_limit: 384m
     cpus: 1.0
-    command: !reset null        # the image CMD: gunicorn, 2 gthread workers x 4 threads
+    command: !reset null        # the image CMD: gunicorn gthread, WEB_CONCURRENCY x GUNICORN_THREADS
     env_file: [deploy/backend.env]
     environment: !override
       DJANGO_DEBUG: "False"
@@ -69,6 +69,10 @@ services:
       FLASK_AI_URL: http://ai_service:5001/chat
       HEALTH_REQUIRE_AI: "True"
       AI_CHAT_TIMEOUT_SECONDS: "25"      # below gunicorn --timeout 40
+      # Client spec: 2 workers. Once /api/search embeds queries (#65), each worker holds its own
+      # bge copy (~130 MB): 2 x ~190 MB is right at the 384m limit. Then use 1 worker x 8 threads.
+      WEB_CONCURRENCY: "2"
+      GUNICORN_THREADS: "4"
     ports: !reset []
     volumes: !override
       - ${DF_DATA_DIR}/media:/app/media

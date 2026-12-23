@@ -176,4 +176,5 @@ Internal-only table rows:
 - **Logs:** `prodctl logs dealflow backend` (or `ai_service`, `db`, `gateway`).
 - **Backup:** `prodctl ps dealflow`, then `docker exec dealflow-db-1 pg_dump -U dealflow dealflow_db > dealflow.sql`.
 - **POSTGRES_PASSWORD:** don't change it after the first deploy. It is stored in the `dealflow_pgdata` volume.
+- **Backend workers vs. RAM:** the image reads `WEB_CONCURRENCY`/`GUNICORN_THREADS` (overlay: 2×4, the client's spec). After #65, every search embeds the query, and each worker loads its own ~130 MB bge copy, which puts 2 workers at about 380 MiB against a 384m limit. The Architect recommends **1 worker × 8 threads** (Django is I/O-bound). Client decision: set `WEB_CONCURRENCY: "1"`, `GUNICORN_THREADS: "8"`, or raise the backend limit to 512m.
 - **Known gap:** Django admin CSS stays unstyled until #93 (STORAGES + app order) is merged. The app itself is not affected.
