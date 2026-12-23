@@ -23,6 +23,9 @@ CACHE_TTL = float(os.getenv("SEARCH_CACHE_TTL_SECONDS", str(24 * 3600)))
 CACHE_MAX = 512
 MIN_PRICE, MAX_PRICE = 100, 100_000_000
 MIN_POINTS = 3
+# Brave costs ~$5/1k requests: only search the web when our own comparables are thin (ADR 0003 §5).
+COMPARABLES_ENOUGH = int(os.getenv("COMPARABLES_ENOUGH", "5"))
+BRAVE_ATTRIBUTION = "Powered by Brave Search"
 
 CONDITION_FACTOR = {"new": 1.0, "like_new": 0.9, "good": 0.8, "fair": 0.65, "poor": 0.5}
 
@@ -63,6 +66,7 @@ class Estimate:
     provider: str = "none"
     errors: list[str] = field(default_factory=list)
     usage: dict = field(default_factory=dict)   # latency_ms per stage, web_queries, cache
+    attribution: str | None = None               # shown on the proposal card when web results were used
 
     def to_dict(self):
         return asdict(self)
@@ -104,30 +108,12 @@ class BraveSearch:
                 for i in items]
 
 
-class GoogleSearch:
-    name = "google"
-    URL = "https://www.googleapis.com/customsearch/v1"
-
-    def __init__(self, api_key: str, cx: str, session: requests.Session | None = None):
-        self.api_key, self.cx = api_key, cx
-        self.http = session or requests.Session()
-
-    def search(self, query, *, count=10, timeout=WEB_TIMEOUT):
-        r = self.http.get(self.URL, params={"key": self.api_key, "cx": self.cx, "q": query,
-                                            "num": min(count, 10), "gl": "in"}, timeout=timeout)
-        r.raise_for_status()
-        return [WebResult(i.get("title", ""), i.get("link", ""), i.get("snippet", ""))
-                for i in r.json().get("items") or []]
-
-
 def provider_from_env(env=os.environ) -> SearchProvider:
     choice = (env.get("SEARCH_PROVIDER") or "").strip().lower()
     if not choice:
         choice = "brave" if env.get("BRAVE_API_KEY") else "none"
     if choice == "brave" and env.get("BRAVE_API_KEY"):
         return BraveSearch(env["BRAVE_API_KEY"])
-    if choice == "google" and env.get("GOOGLE_API_KEY") and env.get("GOOGLE_CSE_ID"):
-        return GoogleSearch(env["GOOGLE_API_KEY"], env["GOOGLE_CSE_ID"])
     return NullSearch()
 
 
@@ -140,8 +126,16 @@ class CachedProvider:
         self._data: dict[str, tuple[float, list[WebResult]]] = {}
         self._lock = threading.Lock()
 
+    def _key(self, query, count):
+        return f"{self.name}:{count}:{' '.join(query.lower().split())}"
+
+    def is_cached(self, query, count=10):
+        with self._lock:
+            hit = self._data.get(self._key(query, count))
+        return bool(hit) and self.clock() - hit[0] < self.ttl
+
     def search(self, query, *, count=10, timeout=WEB_TIMEOUT):
-        key = f"{self.name}:{count}:{' '.join(query.lower().split())}"
+        key = self._key(query, count)
         now = self.clock()
         with self._lock:
             hit = self._data.get(key)
@@ -238,15 +232,17 @@ def _web_points(results: list[WebResult], kind: str) -> list[PricePoint]:
 
 # --------------------------------------------------------------------------- research()
 def research(details: dict, *, provider: SearchProvider | None = None,
-             comparables: Callable[[str], list[PricePoint]] | None = None) -> Estimate:
+             comparables: Callable[[str], list[PricePoint]] | None = None,
+             budget: SearchBudget | None = None) -> Estimate:
+    """Comparables first; Brave only when they are thin, within the monthly budget (<= 2 calls)."""
     provider = provider or default_provider()
     comparables = comparables or search_comparables
+    budget = budget or DjangoBudget()
     title = (details.get("title") or "").strip()
     if not title:
         return Estimate(None, None, None, 0, "none", missing=["title"], provider=provider.name)
     used_q, new_q = build_queries(details)
     errors: list[str] = []
-
     latency: dict[str, int] = {}
     t0 = time.monotonic()
 
@@ -260,11 +256,24 @@ def research(details: dict, *, provider: SearchProvider | None = None,
         finally:
             latency[stage] = int((time.monotonic() - start) * 1000)
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        f_cmp = pool.submit(safe, "comparables", comparables, " ".join(filter(None, [details.get("brand"), title])))
-        f_used = pool.submit(safe, "web_used", provider.search, used_q)
-        f_new = pool.submit(safe, "web_new", provider.search, new_q)
-        cmp_points, used, new = f_cmp.result(), f_used.result(), f_new.result()
+    cmp_points = safe("comparables", comparables, " ".join(filter(None, [details.get("brand"), title])))
+    used, new, web_calls, web_skipped = [], [], 0, None
+    if provider.name == "none":
+        web_skipped = "no_provider"
+    elif len(cmp_points) >= COMPARABLES_ENOUGH:
+        web_skipped = "enough_comparables"
+    else:
+        queries = [used_q, new_q]
+        is_cached = getattr(provider, "is_cached", lambda q: False)
+        paid = [q for q in queries if not is_cached(q)]
+        if paid and not budget.reserve(len(paid)):
+            web_skipped = "monthly_limit"
+        else:
+            web_calls = len(paid)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_used = pool.submit(safe, "web_used", provider.search, used_q)
+                f_new = pool.submit(safe, "web_new", provider.search, new_q)
+                used, new = f_used.result(), f_new.result()
 
     factor = CONDITION_FACTOR.get(details.get("condition") or "good", 0.8)
     points = list(cmp_points) + _web_points(used, "web_used")
@@ -277,16 +286,17 @@ def research(details: dict, *, provider: SearchProvider | None = None,
     kept = remove_outliers(weighted)
     missing = missing_details(details)
     latency["total"] = int((time.monotonic() - t0) * 1000)
-    usage = {"latency_ms": latency, "web_queries": 0 if provider.name == "none" else 2}
+    usage = {"latency_ms": latency, "web_queries": web_calls, "web_skipped": web_skipped}
+    attribution = BRAVE_ATTRIBUTION if provider.name == "brave" and (used or new) else None
     if len(set(kept)) == 0 or len(kept) < MIN_POINTS:
         return Estimate(None, None, None, len(points), "none" if not kept else "low",
                         sources=_sources(points, kept), missing=missing,
-                        provider=provider.name, errors=errors, usage=usage)
+                        provider=provider.name, errors=errors, usage=usage, attribution=attribution)
     q1, med, q3 = statistics.quantiles(kept, n=4, method="inclusive")
     distinct_sources = len({p.source for p in points if p.price in kept})
     confidence = "high" if distinct_sources >= 6 else "medium" if distinct_sources >= 3 else "low"
     return Estimate(_round100(med), _round100(q1), _round100(q3), distinct_sources, confidence,
-                    sources=_sources(points, kept), missing=missing, provider=provider.name, errors=errors, usage=usage)
+                    sources=_sources(points, kept), missing=missing, provider=provider.name, errors=errors, usage=usage, attribution=attribution)
 
 
 def _sources(points: list[PricePoint], kept: list[int], limit=5) -> list[dict]:
@@ -303,6 +313,37 @@ def _sources(points: list[PricePoint], kept: list[int], limit=5) -> list[dict]:
         if len(out) == limit:
             break
     return out
+
+
+class SearchBudget(Protocol):
+    def reserve(self, calls: int) -> bool: ...
+
+
+class DjangoBudget:
+    """Monthly web-search cap (SEARCH_MONTHLY_LIMIT, default 900) kept in a Django DB counter.
+
+    POST {DJANGO_URL}/api/internal/search-usage/ {"calls": n} -> 200 {"allowed": bool, "used": int, "limit": int}.
+    Any failure means "not allowed": we fall back to comparables only, so we can never overspend.
+    """
+
+    def __init__(self, django_url=None, http: Callable = requests.post, timeout=2.0):
+        self.url = (django_url or os.getenv("DJANGO_URL", "http://127.0.0.1:8000")).rstrip("/") + "/api/internal/search-usage/"
+        self.http, self.timeout = http, timeout
+
+    def reserve(self, calls):
+        headers = {}
+        if os.getenv("INTERNAL_API_TOKEN"):
+            headers["Authorization"] = f"Bearer {os.environ['INTERNAL_API_TOKEN']}"
+        try:
+            r = self.http(self.url, json={"calls": calls}, headers=headers, timeout=self.timeout)
+            return r.status_code == 200 and bool(r.json().get("allowed"))
+        except Exception:
+            return False
+
+
+class UnlimitedBudget:
+    def reserve(self, calls):
+        return True
 
 
 _default: SearchProvider | None = None

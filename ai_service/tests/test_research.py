@@ -8,6 +8,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from seller import research as R  # noqa: E402
 
+RealDjangoBudget = R.DjangoBudget
+
+
+@pytest.fixture(autouse=True)
+def _unlimited_budget(monkeypatch):
+    monkeypatch.setattr(R, "DjangoBudget", R.UnlimitedBudget)
+
 
 class FakeProvider:
     name = "fake"
@@ -143,8 +150,7 @@ def test_cache_is_bounded():
 @pytest.mark.parametrize("env,name", [
     ({}, "none"),
     ({"BRAVE_API_KEY": "k"}, "brave"),
-    ({"SEARCH_PROVIDER": "google", "GOOGLE_API_KEY": "k", "GOOGLE_CSE_ID": "c"}, "google"),
-    ({"SEARCH_PROVIDER": "google"}, "none"),
+    ({"SEARCH_PROVIDER": "google", "GOOGLE_API_KEY": "k"}, "none"),  # Google dropped (API sunset 2027-01-01)
     ({"SEARCH_PROVIDER": "none", "BRAVE_API_KEY": "k"}, "none"),
 ])
 def test_provider_from_env(env, name):
@@ -187,3 +193,66 @@ def test_page_in_both_used_and_new_results_counts_once():
     provider = FakeProvider({"used price": page, "price India": page})
     est = R.research({"title": "iPhone", "condition": "fair"}, provider=provider, comparables=comparables_stub([]))
     assert est.sources == [] or all(s["kind"] == "web_used" for s in est.sources)
+
+
+class Budget:
+    def __init__(self, allow):
+        self.allow, self.asked = allow, []
+
+    def reserve(self, calls):
+        self.asked.append(calls)
+        return self.allow
+
+
+def many_listings(n):
+    return [R.PricePoint(30000 + i * 100, f"listing:{i}", "iPhone", "listing") for i in range(n)]
+
+
+def test_enough_comparables_skip_brave():
+    provider, budget = FakeProvider({"used": USED}), Budget(True)
+    est = R.research({"title": "iPhone"}, provider=provider, comparables=comparables_stub(many_listings(5)), budget=budget)
+    assert provider.calls == [] and budget.asked == []
+    assert est.usage["web_skipped"] == "enough_comparables" and est.attribution is None
+    assert est.suggested is not None
+
+
+def test_thin_comparables_call_brave_at_most_twice_and_attribute():
+    provider, budget = FakeProvider({"used price": USED}), Budget(True)
+    provider.name = "brave"
+    est = R.research({"title": "iPhone 13"}, provider=provider, comparables=comparables_stub(LISTINGS), budget=budget)
+    assert len(provider.calls) == 2 and budget.asked == [2] and est.usage["web_queries"] == 2
+    assert est.attribution == "Powered by Brave Search"
+
+
+def test_monthly_limit_falls_back_to_comparables_only():
+    provider = FakeProvider({"used price": USED})
+    est = R.research({"title": "iPhone 13"}, provider=provider,
+                     comparables=comparables_stub(LISTINGS + [R.PricePoint(38000, "listing:9", "x", "listing")]),
+                     budget=Budget(False))
+    assert provider.calls == [] and est.usage["web_skipped"] == "monthly_limit"
+    assert est.suggested == 38000 and all(s["kind"] == "listing" for s in est.sources)
+
+
+def test_cached_queries_do_not_consume_budget():
+    inner = FakeProvider({"used price": USED})
+    cached = R.CachedProvider(inner)
+    budget = Budget(True)
+    for _ in range(2):
+        R.research({"title": "iPhone 13"}, provider=cached, comparables=comparables_stub([]), budget=budget)
+    assert budget.asked == [2] and len(inner.calls) == 2
+
+
+def test_django_budget_denies_on_error_and_respects_allowed():
+    class Resp:
+        status_code = 200
+        def json(self):
+            return {"allowed": True}
+    def boom(*a, **k):
+        raise ConnectionError
+    assert RealDjangoBudget(django_url="http://d", http=boom).reserve(2) is False
+    seen = {}
+    def ok(url, json, headers, timeout):
+        seen.update(url=url, json=json)
+        return Resp()
+    assert RealDjangoBudget(django_url="http://d", http=ok).reserve(2) is True
+    assert seen == {"url": "http://d/api/internal/search-usage/", "json": {"calls": 2}}
