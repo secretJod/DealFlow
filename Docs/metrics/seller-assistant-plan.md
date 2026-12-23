@@ -37,7 +37,7 @@ Targets are **proposed** starting points. They get confirmed against the first m
 | Metric | How | Proposed target |
 |---|---|---|
 | Proposal latency p50 / p95 | k6, 1 VU, 30 calls, cold cache excluded (warm-up 3 calls) | p95 ≤ **8 s** |
-| Stage breakdown p50 / p95 | from `usage.latency_ms.{comparables,web_used,web_new}` plus `llm_latency_ms` | the slowest stage gets named in the results |
+| Stage breakdown p50 / p95 | from `usage.research.latency_ms.{comparables,web_used,web_new}` plus `usage.llm_latency_ms` | the slowest stage gets named in the results |
 | Tavily credits per proposal | `usage.web_queries` × (1 basic / 2 advanced) | ≤ 2 (hard cap in code) |
 | Web-skip rate | share of proposals with `web_skipped` ≠ null, split by `no_provider` / `enough_comparables` / `monthly_limit` | track. A higher rate means less spend |
 | Monthly headroom | `/api/internal/search-usage/` `used` vs `SEARCH_MONTHLY_LIMIT` (900) | proposals/month supported ≈ 900 ÷ mean credits per proposal |
