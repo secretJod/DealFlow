@@ -81,7 +81,7 @@ class FastEmbedCrossEncoder:
         from fastembed.rerank.cross_encoder import TextCrossEncoder
 
         name = FASTEMBED_RERANK_ALIASES.get(model_name, model_name)
-        self._model = TextCrossEncoder(model_name=name, cache_dir=os.getenv("FASTEMBED_CACHE_DIR") or None)
+        self._model = TextCrossEncoder(model_name=name, cache_dir=os.getenv("FASTEMBED_CACHE_DIR") or os.getenv("FASTEMBED_CACHE_PATH") or None)
 
     def predict(self, pairs):
         scores = [0.0] * len(pairs)
