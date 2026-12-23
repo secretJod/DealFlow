@@ -38,3 +38,6 @@ NEW CLIENT DIRECTION (2026-12-23): AI Seller Assistant, Phase 2A, starting now. 
 
 ### Session 4 — 2026-12-23
 Phase 2A AI Seller Assistant: Docs/features/ai-seller-assistant.md (flow, screenshots later, privacy rules), Postman for draft/publish/contact endpoints, measurement plan for research-node latency + cost per proposal. Chat metrics = not measured yet. Decide non-client questions myself, log them. Board unavailable: create labelled issues, tell orchestrator.
+
+### 2026-12-23
+CLIENT DECISION (2026-12-23): the research node uses the TAVILY Search API, not Brave. Reasons: 1,000 free searches/month, no credit card, and it returns cleaned page content suited to an LLM. Implement a TavilyProvider behind the SearchProvider interface (SEARCH_PROVIDER=tavily, TAVILY_API_KEY; basic search depth = 1 credit, use advanced only if needed). Keep Exa/Serper/Brave as possible future providers (interface only, no code needed now). Same guardrails: comparables first, 24h cache, at most 2-3 Tavily calls per research attempt, SEARCH_MONTHLY_LIMIT default 900 with comparables-only fallback. No Brave attribution needed. Update ADR 0003 and the issues accordingly.

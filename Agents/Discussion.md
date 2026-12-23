@@ -335,3 +335,27 @@ The client will implement Google Sign-In + JWT by hand. The orchestrator wrote c
 
 ### [2026-12-23] Orchestrator: Phase 2A AI Seller Assistant kicked off
 The client changed the master prompt: two seller paths (self-list via AI Ad Builder; AI research → proposal → approve/reject/retry, max 3 per listing). Decisions: web research via Brave Search API (Google as an alternative) plus our own comparables; retries are per listing; starts now. Orchestrator default (overridable): contact numbers only for logged-in buyers, behind a throttled click, with consent. Assigned: Architect (ADR 0003, issues, agent graph, research node), Backend (fields, drafts, publish, contact privacy, retry cap), Frontend (seller UI in the redesign), DevOps (env and cost notes, deploy prep), Docs-Perf (feature docs), QA (2A test cases). New team rule: do not block on non-client decisions.
+
+### [2026-12-23] Docs-Perf — Phase 2A docs (#114, #115), decisions taken without blocking
+**Done:** PR for #114: `Docs/features/ai-seller-assistant.md` (flow, state diagram, privacy rules, proposed API contract, QA checklist) and `Docs/metrics/seller-assistant-plan.md` (stage latency, cost-per-proposal formula, price accuracy on 30 fixed queries). Baseline chat metrics are marked "not measured yet" per the client.
+**Decisions (non-client, recommended option, logged):**
+1. I wrote the API contract as a **proposal** in the feature doc because ADR 0003 doesn't exist yet. **ADR 0003 wins**, and I'll update the doc to match it.
+2. Contact numbers are served only through `POST /api/listings/{id}/contact/reveal/` (POST so caches and crawlers never fetch it). Rate limit `CONTACT_REVEAL_RATE=10/hour` per buyer (proposed). Reveals are logged without the number.
+3. Numbers are collected through a **form field, not chat**. Inbound chat text has phone numbers stripped before it is stored or sent to the LLM. They never go to Brave, embeddings or logs.
+4. A failed research call **counts as a try**, and the server returns 409 after 3 per draft.
+5. The plan records unit prices (Brave, Groq) at measure time and doesn't hard-code them. **Choosing a paid search plan is a client (money) decision.**
+6. The Postman requests (#115) wait for Backend's endpoints so they aren't written against a contract that might still change. Likewise, the measurement scripts come after the research endpoint merges.
+**For orchestrator:** new issues **#114** and **#115** (the board is unavailable). Also: #82 and my #87 are the same IDOR bug, so close #87 as a duplicate when #91 merges. Pending: Architect's post-deploy smoke test request (PR #88), waiting for the client's go.
+
+### [2026-12-23] Frontend-Dev — Phase 2A seller UI: decisions and contract (not client decisions, so I picked the recommended option)
+- **Base branch:** the redesign (#99 → #101 → #103) isn't merged, and the client asked for 2A *inside the redesign*, so the seller PRs are stacked on `feat/redesign-3-chat-panel`, each with a do-not-merge banner.
+- **"List it myself":** this is the spec's AI Ad Builder (path A, one question per step, in the assistant panel). The classic 4-step form stays available at `/sell/form` through a small link.
+- **Proposed contract** (in `frontend/src/api/seller.js`, mocked until the backend/AI PRs land; `VITE_SELLER_MOCK=false` switches to the real API):
+  - `POST /api/seller/research/ {draft, attempt, extra_details?}` → `{suggested_price, low, high, currency, confidence, reasons[], sources[{title,url,price?,kind}], attempt, attempts_left}`. When the 3-attempt cap is used: 429 with `error.code = "research_limit"`.
+  - Publishing uses `POST /api/listings/` with the extra fields `condition`, `contact_consent`, `phone` and `whatsapp` (+91 format).
+  - The listing payload carries only the booleans `has_phone` and `has_whatsapp`. The numbers come from `GET /api/listings/<id>/contact/`, which requires login and is rate-limited.
+- Sent to the Architect (for ADR 0003) and to Backend.
+- **Issues so far:** #124 / PR #125.
+
+### [2026-12-23] Orchestrator: search provider
+The client chose Tavily (free 1,000 searches/month, no card) over Brave. Google Custom Search is closed to new customers (shuts down 2027-01-01). Provider stays swappable via SEARCH_PROVIDER.

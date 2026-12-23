@@ -45,7 +45,7 @@ When a user arrives as a **seller**, they get two paths:
 
 **B. "Help me sell": Research node → price proposal loop**
 1. The seller describes the product.
-2. The **Research node** estimates its value from: (a) similar DealFlow listings (pgvector search), (b) **live web results from a search API (Brave Search API or Google search)** for new and used market prices, and (c) our own price model once it exists. The LLM only summarises and explains; it never makes up the number.
+2. The **Research node** estimates its value from: (a) similar DealFlow listings (pgvector search), (b) **live web results from the Tavily Search API** (client choice, 2026-12-23: 1,000 free searches/month, no card; Google is closed to new users; Brave needs a card). Stay within the free tier: cached, used only when our own comparables are thin, with a hard monthly cap. The provider is swappable via SEARCH_PROVIDER (tavily|exa|serper|brave) for new and used market prices, and (c) our own price model once it exists. The LLM only summarises and explains; it never makes up the number.
 3. The AI presents a **well-formatted proposal**: suggested price, a price range, the reasons, and the sources.
 4. The seller decides:
    - **Approve** → the loop ends → the AI calls the **Ad Builder** with the price pre-filled → preview → Publish.
