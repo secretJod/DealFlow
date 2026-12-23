@@ -29,6 +29,7 @@ PUBLISH_REQUIRED = ("title", "category", "condition", "price", "location", "imag
 # Fields the AI may fill. Never phone/whatsapp/status/owner/consent.
 AI_WRITABLE_FIELDS = ("title", "description", "category", "location", "condition", "brand",
                       "age_months", "price", "price_source")
+RESERVE_ACTION = "reserve_research_attempt"
 PRIVATE_KEYS = {"phone", "whatsapp"}
 
 
@@ -149,9 +150,9 @@ def seller_timeout():
 
 
 def state_for_ai(draft):
-    """The AI's view of the draft: agent_state plus DB-authoritative facts, minus numbers."""
-    state = dict(draft.agent_state or {})
-    fields = {k: v for k, v in dict(state.get("fields") or {}).items() if k not in PRIVATE_KEYS}
+    """The AI's view: saved agent_state plus DB-authoritative facts, never numbers."""
+    state = scrub(draft.agent_state)
+    fields = dict(state.get("fields") or {})
     fields["has_phone"] = bool(draft.phone)
     fields["has_whatsapp"] = bool(draft.whatsapp or draft.phone)
     fields["has_photo"] = bool(draft.image)
@@ -160,18 +161,31 @@ def state_for_ai(draft):
     return state
 
 
+def _no_numbers(d):
+    # Booleans are fine (e.g. contact_saved{phone: true}); actual numbers are not.
+    return {k: v for k, v in d.items() if k not in PRIVATE_KEYS or isinstance(v, bool)}
+
+
 def scrub(state):
     """Never store numbers in agent_state, even if the AI echoes them."""
     if not isinstance(state, dict):
         return {}
-    clean = {k: v for k, v in state.items() if k not in PRIVATE_KEYS}
+    clean = _no_numbers(state)
     if isinstance(clean.get("fields"), dict):
-        clean["fields"] = {k: v for k, v in clean["fields"].items() if k not in PRIVATE_KEYS}
+        clean["fields"] = _no_numbers(clean["fields"])
     return clean
 
 
-def wants_research(event):
-    return event.get("type") == "research" or (event.get("type") == "reject" and event.get("choice") == "retry")
+def ai_wants_research(ai):
+    """The graph is ready to research: top-level event research (PR #133), or the
+    reserve_research_attempt action. Returns the follow-up event type, or None."""
+    event = ai.get("event") if isinstance(ai.get("event"), dict) else {}
+    if event.get("type") == "research":
+        return "research"
+    actions = ai.get("actions") or []
+    if any(a == RESERVE_ACTION or (isinstance(a, dict) and a.get("type") == RESERVE_ACTION) for a in actions):
+        return "run_research"
+    return None
 
 
 class SellerStepView(APIView):
@@ -183,7 +197,7 @@ class SellerStepView(APIView):
         if not isinstance(event, dict) or not isinstance(event.get("type"), str):
             return Response({"error": {"code": "bad_request", "message": "event {type, ...} is required"}},
                             status=status.HTTP_400_BAD_REQUEST)
-        event = {k: v for k, v in event.items() if k not in PRIVATE_KEYS}
+        event = _no_numbers(event)
         draft_id = request.data.get("draft_id")
         if draft_id in (None, ""):
             draft = Listing.objects.create(owner=request.user, status=Listing.Status.DRAFT)
@@ -196,25 +210,23 @@ class SellerStepView(APIView):
 
         request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
         consumed = 0
-        if wants_research(event):
+        # Only an explicit research event takes an attempt. A retry may first ask
+        # for missing details, so it must not cost one (Architect, PR #133).
+        if event.get("type") == "research":
             if consume_research_attempt(draft.pk, request.user) is None:
                 event = {"type": "research_exhausted"}
             else:
                 consumed += 1
         try:
             ai = self._call_ai(request, draft, event, request_id)
-            # The graph may ask Django for research mid-turn (ADR 0003 + Architect):
-            # take an attempt first, or tell it the attempts are used up.
-            asked = ai.get("event") if isinstance(ai.get("event"), dict) else {}
-            if asked.get("type") == "research":
-                draft.agent_state = scrub(ai.get("state"))
-                draft.save(update_fields=["agent_state"])
+            follow_up = ai_wants_research(ai)
+            if follow_up:
+                self._save_state(draft, ai)
                 if consume_research_attempt(draft.pk, request.user) is None:
-                    follow_up = {"type": "research_exhausted"}
+                    follow_up = "research_exhausted"
                 else:
                     consumed += 1
-                    follow_up = {"type": "research"}
-                ai = self._call_ai(request, draft, follow_up, request_id)
+                ai = self._call_ai(request, draft, {"type": follow_up}, request_id)
         except requests.Timeout:
             self._refund(draft, consumed)
             return self._error(draft, "ai_timeout", "The assistant is taking too long. Please try again.",
@@ -226,19 +238,26 @@ class SellerStepView(APIView):
                                "You can still fill in the form yourself.", status.HTTP_503_SERVICE_UNAVAILABLE,
                                request_id)
 
-        new_state = scrub(ai.get("state"))
-        self._apply_ai_fields(draft, new_state.get("fields") or {})
-        draft.agent_state = new_state
-        draft.save()
+        self._save_state(draft, ai)
         return Response({
             "draft_id": draft.pk,
-            "node": new_state.get("node"),
+            "node": draft.agent_state.get("node"),
             "reply": ai.get("reply"),
             "card": ai.get("card"),
             "proposal": ai.get("proposal"),
             "actions": ai.get("actions") or [],
+            "ui": ai.get("ui"),
+            "usage": ai.get("usage"),
+            "request_id": ai.get("request_id") or request_id,
             "draft": DraftSerializer(draft, context={"request": request}).data,
         })
+
+    def _save_state(self, draft, ai):
+        """Save the AI's state and copy its fields onto real columns so publish validates them."""
+        new_state = scrub(ai.get("state"))
+        self._apply_ai_fields(draft, new_state.get("fields") or {})
+        draft.agent_state = new_state
+        draft.save()
 
     def _call_ai(self, request, draft, event, request_id):
         draft.refresh_from_db()

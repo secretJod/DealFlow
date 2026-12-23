@@ -15,8 +15,10 @@ All endpoints need JWT. Another user's draft is a **404**.
 - The AI receives `{user_id, draft_id, state, event}`. `state` is the saved `agent_state` plus DB facts (`research_attempts`, `fields.has_phone`, `has_whatsapp`, `has_photo`).
 - **Phone and WhatsApp numbers never reach the AI** and are stripped from `agent_state` even if the AI echoes them. The frontend PATCHes them straight to the draft.
 - Fields the AI returns in `state.fields` are applied only for title, description, category, location, condition, brand, age_months, price and price_source, and only if they validate. The AI can never set status, consent or numbers, and can never publish.
-- Research attempts:
-  - An incoming `{type:"research"}` or `{type:"reject", choice:"retry"}` takes an attempt first; when none are left, the AI gets `{type:"research_exhausted"}` instead.
-  - If the AI's response carries `event:{type:"research"}`, Django takes an attempt and calls the AI once more with `research` or `research_exhausted`.
+- Research attempts (agreed with the Architect, PR #133):
+  - Only an incoming `{type:"research"}` takes an attempt. A reject/retry never does by itself, because the graph may first ask for missing details.
+  - If the AI's response carries `event:{type:"research"}`, or the action `reserve_research_attempt`, Django takes an attempt and calls the AI once more with `research` (or `run_research` for the action).
+  - When none are left, the AI gets `{type:"research_exhausted"}`.
   - An attempt is refunded if the AI call fails.
+- The response also passes through `ui`, `usage` and `request_id`. UI events such as `contact_saved{phone:bool, whatsapp:bool}` pass through unchanged (booleans only, never numbers).
 - Errors: 504 `ai_timeout` and 503 `ai_unavailable`, each with a friendly `reply`. The timeout comes from `AI_CHAT_TIMEOUT_SECONDS` (25).

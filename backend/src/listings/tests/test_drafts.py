@@ -192,17 +192,29 @@ class SellerStepTests(DraftBase):
     @mock.patch("src.listings.drafts.requests.post")
     def test_first_call_creates_draft_and_saves_state(self, post):
         post.return_value = ai_reply({"node": "collect_details", "path": "help", "fields": {}},
-                                     actions=[{"type": "ask", "field": "title"}])
+                                     actions=["ask_field"], ui={"type": "question"}, usage={"tokens": 5})
         r = self.step(event={"type": "choose", "path": "help"})
         self.assertEqual(r.status_code, 200, r.data)
         draft = Listing.objects.get(pk=r.data["draft_id"])
         self.assertEqual((draft.status, draft.owner), ("draft", self.alice))
         self.assertEqual(draft.agent_state["path"], "help")
-        self.assertEqual(r.data["actions"], [{"type": "ask", "field": "title"}])
+        self.assertEqual((r.data["actions"], r.data["ui"], r.data["usage"]),
+                         (["ask_field"], {"type": "question"}, {"tokens": 5}))
         url, kwargs = post.call_args[0][0], post.call_args[1]
         self.assertEqual(url, "http://ai:5001/v2/seller/step")
         self.assertEqual(kwargs["headers"]["Authorization"], "Bearer tok")
+        self.assertIn("X-Request-ID", kwargs["headers"])
         self.assertEqual(kwargs["json"]["event"], {"type": "choose", "path": "help"})
+        self.assertEqual(kwargs["json"]["draft_id"], draft.pk)
+        self.assertEqual(kwargs["json"]["state"]["fields"],
+                         {"has_phone": False, "has_whatsapp": False, "has_photo": False})
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_saved_state_is_sent_back_next_turn(self, post):
+        post.return_value = ai_reply({"node": "collect_details", "path": "self", "fields": {"title": "Bike"}})
+        draft_id = self.step(event={"type": "choose", "path": "self"}).data["draft_id"]
+        self.step(draft_id=draft_id, event={"type": "answer", "text": "Pune"})
+        self.assertEqual(post.call_args[1]["json"]["state"]["fields"]["title"], "Bike")
 
     @mock.patch("src.listings.drafts.requests.post")
     def test_numbers_never_sent_to_ai_or_stored_in_state(self, post):
@@ -210,14 +222,27 @@ class SellerStepTests(DraftBase):
         post.return_value = ai_reply({"node": "x", "phone": "+91999", "fields": {"title": "Bike",
                                                                                   "whatsapp": "+91888"}})
         self.step(draft_id=draft_id, event={"type": "answer", "text": "bike", "phone": "9876543210"})
-        sent = post.call_args[1]["json"]
-        self.assertNotIn("9876543210", str(sent))
-        self.assertNotIn("9123456789", str(sent))
-        self.assertTrue(sent["state"]["fields"]["has_phone"])
+        self.step(draft_id=draft_id, event={"type": "contact_saved", "phone": True, "whatsapp": False})
+        first, second = [c[1]["json"] for c in post.call_args_list]
+        self.assertNotIn("9876543210", str(first) + str(second))
+        self.assertNotIn("9123456789", str(first) + str(second))
+        self.assertEqual(second["event"], {"type": "contact_saved", "phone": True, "whatsapp": False})
+        self.assertTrue(second["state"]["fields"]["has_phone"])
         draft = Listing.objects.get(pk=draft_id)
         self.assertNotIn("+91", str(draft.agent_state))
-        self.assertEqual(draft.title, "Bike")  # AI-collected field applied
+        self.assertEqual(draft.title, "Bike")  # AI-collected field copied to the column
         self.assertEqual(draft.phone, "+919876543210")  # untouched by the AI
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_state_fields_copied_to_columns_for_publish(self, post):
+        post.return_value = ai_reply({"node": "preview", "fields": {
+            "title": "iPhone 13", "category": "Mobiles", "condition": "good", "price": 38000,
+            "price_source": "ai_suggested", "location": "Pune", "description": "Blue"}})
+        draft_id = self.new_draft()
+        self.step(draft_id=draft_id, event={"type": "approve"})
+        d = Listing.objects.get(pk=draft_id)
+        self.assertEqual((d.title, d.category, d.condition, d.price, d.price_source, d.location, d.description),
+                         ("iPhone 13", "Mobiles", "good", Decimal("38000"), "ai_suggested", "Pune", "Blue"))
 
     @mock.patch("src.listings.drafts.requests.post")
     def test_ai_cannot_publish_or_set_private_fields(self, post):
@@ -243,28 +268,50 @@ class SellerStepTests(DraftBase):
         self.assertEqual(self.step(event="nope").status_code, 400)
 
     @mock.patch("src.listings.drafts.requests.post")
-    def test_retry_consumes_attempt_then_exhausted(self, post):
-        post.return_value = ai_reply()
+    def test_reserve_action_runs_research_then_exhausts(self, post):
+        def reply(*args, **kwargs):
+            event = kwargs["json"]["event"]
+            if event["type"] == "reject":
+                return ai_reply({"node": "research", "fields": {}}, actions=["reserve_research_attempt"])
+            return ai_reply({"node": "decide", "fields": {}}, ui={"seen": event["type"]})
+        post.side_effect = reply
         draft_id = self.new_draft()
-        for _ in range(3):
-            self.step(draft_id=draft_id, event={"type": "reject", "choice": "retry"})
-        self.step(draft_id=draft_id, event={"type": "reject", "choice": "retry"})
-        self.assertEqual(post.call_args[1]["json"]["event"], {"type": "research_exhausted"})
+        seen = [self.step(draft_id=draft_id, event={"type": "reject", "choice": "retry"}).data["ui"]["seen"]
+                for _ in range(4)]
+        self.assertEqual(seen, ["run_research"] * 3 + ["research_exhausted"])
         self.assertEqual(Listing.objects.get(pk=draft_id).research_attempts, 3)
 
     @mock.patch("src.listings.drafts.requests.post")
-    def test_ai_requested_research_takes_attempt_and_calls_again(self, post):
+    def test_research_event_takes_attempt_then_exhausted(self, post):
+        post.return_value = ai_reply()
+        draft_id = self.new_draft()
+        for _ in range(4):
+            self.step(draft_id=draft_id, event={"type": "research"})
+        events = [c[1]["json"]["event"]["type"] for c in post.call_args_list]
+        self.assertEqual(events, ["research"] * 3 + ["research_exhausted"])
+        self.assertEqual(Listing.objects.get(pk=draft_id).research_attempts, 3)
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_ai_event_research_takes_attempt_and_calls_again(self, post):
         post.side_effect = [ai_reply({"node": "research", "fields": {}}, event={"type": "research"}),
                             ai_reply({"node": "decide", "fields": {}}, proposal={"suggested": 38000})]
         draft_id = self.new_draft()
         r = self.step(draft_id=draft_id, event={"type": "answer", "text": "iPhone 13"})
-        self.assertEqual(post.call_count, 2)
         self.assertEqual(post.call_args[1]["json"]["event"], {"type": "research"})
         self.assertEqual(r.data["proposal"], {"suggested": 38000})
         self.assertEqual(Listing.objects.get(pk=draft_id).research_attempts, 1)
 
-    @mock.patch("src.listings.drafts.requests.post", side_effect=requests.Timeout())
-    def test_timeout_is_friendly_and_refunds_attempt(self, _):
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_retry_never_consumes_attempt_by_itself(self, post):
+        post.return_value = ai_reply()
+        draft_id = self.new_draft()
+        self.step(draft_id=draft_id, event={"type": "reject", "choice": "retry"})
+        self.assertEqual(Listing.objects.get(pk=draft_id).research_attempts, 0)
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_timeout_is_friendly_and_refunds_attempt(self, post):
+        post.side_effect = [ai_reply({"node": "research"}, actions=["reserve_research_attempt"]),
+                            requests.Timeout()]
         draft_id = self.new_draft()
         r = self.step(draft_id=draft_id, event={"type": "reject", "choice": "retry"})
         self.assertEqual(r.status_code, 504)
