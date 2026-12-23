@@ -11,16 +11,16 @@
 ## 2. What the code must expose (needed from Architect/Backend)
 Every research result includes the `usage` block defined in [ADR 0003 §5](../adr/0003-ai-seller-assistant.md) (already implemented in PR #126):
 
-| Field | Meaning |
-|---|---|
-| `latency_ms.comparables` | pgvector/hybrid comparables query |
-| `latency_ms.web` | all Tavily calls (wall-clock, including retries) |
-| `latency_ms.model` | price-model inference (0 until #24/#25) |
-| `latency_ms.llm` | Groq summarise/explain call |
-| `latency_ms.total` | node entry → response |
-| `web_queries` | Tavily calls made (= credits at `basic` depth) |
-| `web_skipped` | why web search was skipped: comparables were enough, cache hit, monthly cap reached, or provider `none` |
-| `prompt_tokens`, `completion_tokens` | from Groq `usage` |
+| Field | Meaning | Source |
+|---|---|---|
+| `latency_ms.comparables` | `/api/search` comparables query | Estimate (#106) |
+| `latency_ms.web_used` | Tavily call for used-market prices | Estimate (#106) |
+| `latency_ms.web_new` | Tavily call for new prices | Estimate (#106) |
+| `latency_ms.total` | research node entry → Estimate | Estimate (#106) |
+| `web_queries` | Tavily calls made (= credits at `basic` depth) | Estimate (#106) |
+| `web_skipped` | `null` · `no_provider` · `enough_comparables` · `monthly_limit` | Estimate (#106) |
+| LLM latency, `prompt_tokens`, `completion_tokens` | the explain/summarise call | graph step (#107), **pending** |
+| price-model latency | once #24/#25 exist | later |
 
 The same fields also go into the JSON log line (#79) with `request_id`, so production can be measured without a client.
 
@@ -35,9 +35,9 @@ Targets are **proposed** starting points. They get confirmed against the first m
 | Metric | How | Proposed target |
 |---|---|---|
 | Proposal latency p50 / p95 | k6, 1 VU, 30 calls, cold cache excluded (warm-up 3 calls) | p95 ≤ **8 s** |
-| Stage breakdown p50 / p95 | from `usage.latency_ms.*` | the slowest stage gets named in the results |
+| Stage breakdown p50 / p95 | from `usage.latency_ms.{comparables,web_used,web_new}` plus the LLM time from #107 | the slowest stage gets named in the results |
 | Tavily credits per proposal | `usage.web_queries` × (1 basic / 2 advanced) | ≤ 2 (hard cap in code) |
-| Web-skip rate | share of proposals with `web_skipped` set, by reason | track. A higher rate means less spend |
+| Web-skip rate | share of proposals with `web_skipped` ≠ null, split by `no_provider` / `enough_comparables` / `monthly_limit` | track. A higher rate means less spend |
 | Monthly headroom | `/api/internal/search-usage/` `used` vs `SEARCH_MONTHLY_LIMIT` (900) | proposals/month supported ≈ 900 ÷ mean credits per proposal |
 | Tokens per proposal | prompt + completion | track (no target until first run) |
 | **Cost per proposal** | formula §5 | track. The **cost per listing at 3 tries** is the number the client sees |
