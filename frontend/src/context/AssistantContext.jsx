@@ -7,14 +7,27 @@ const AssistantContext = createContext(null);
 export function AssistantProvider({ children }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  // Seller flows (Phase 2A): null = normal chat, "build" = AI Ad Builder, "help" = research → proposal.
+  const [sellerMode, setSellerMode] = useState(null);
+  const [sellerSession, setSellerSession] = useState(0); // bump to restart a flow
 
   const openAssistant = useCallback((prefill = "") => {
     setDraft(typeof prefill === "string" ? prefill : "");
+    setSellerMode(null);
+    setOpen(true);
+  }, []);
+
+  const openSeller = useCallback((mode) => {
+    setSellerMode(mode);
+    setSellerSession((n) => n + 1);
     setOpen(true);
   }, []);
   const closeAssistant = useCallback(() => setOpen(false), []);
 
-  const value = useMemo(() => ({ open, draft, setDraft, openAssistant, closeAssistant }), [open, draft, openAssistant, closeAssistant]);
+  const value = useMemo(
+    () => ({ open, draft, setDraft, openAssistant, closeAssistant, sellerMode, setSellerMode, sellerSession, openSeller }),
+    [open, draft, openAssistant, closeAssistant, sellerMode, sellerSession, openSeller],
+  );
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;
 }
 

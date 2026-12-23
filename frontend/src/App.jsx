@@ -15,6 +15,7 @@ import Home from "./pages/Home";
 // Route-level code splitting: each page is its own chunk.
 const ListingDetail = lazy(() => import("./pages/ListingDetail"));
 const ListingForm = lazy(() => import("./pages/ListingForm"));
+const SellStart = lazy(() => import("./pages/SellStart"));
 const Login = lazy(() => import("./pages/Login"));
 const Register = lazy(() => import("./pages/Register"));
 const Profile = lazy(() => import("./pages/Profile"));
@@ -38,7 +39,8 @@ function Shell() {
             <Route path="/" element={<Home />} />
             <Route path="/listings/:id" element={<ListingDetail />} />
             <Route path="/listings/:id/edit" element={<RequireAuth><ListingForm /></RequireAuth>} />
-            <Route path="/sell" element={<RequireAuth><ListingForm /></RequireAuth>} />
+            <Route path="/sell" element={<RequireAuth><SellStart /></RequireAuth>} />
+            <Route path="/sell/form" element={<RequireAuth><ListingForm /></RequireAuth>} />
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
             <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
