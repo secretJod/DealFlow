@@ -65,7 +65,7 @@ sequenceDiagram
   participant A as AI /v2/seller/step
   participant R as Research node
   participant Q as /api/search
-  participant W as Brave/Google
+  participant W as Brave Search
   participant L as Groq LLM
   S->>D: POST /api/seller/step {draft_id?, event: choose help}
   D->>D: create draft Listing (status=draft) + Conversation (#68)
@@ -74,10 +74,10 @@ sequenceDiagram
   S->>D: answer "iPhone 13 128GB, good, 1 yr old"
   D->>A: {state, event}
   A->>R: research(details)
-  par comparables
-    R->>Q: GET /api/search?q=...
-  and web
-    R->>W: search "iPhone 13 128GB used price India"
+  R->>Q: GET /api/search?q=... (comparables first)
+  alt fewer than 5 comparables and the monthly budget allows
+    R->>D: POST /api/internal/search-usage/ {calls:2}
+    R->>W: search used + new price (≤2 calls, 24 h cache)
   end
   R-->>A: {suggested 38000, low 34000, high 42000, sources}
   A->>L: explain these numbers (no new numbers)
@@ -91,17 +91,26 @@ sequenceDiagram
 ```
 
 ## 5. Research node
-**Interface**
+**Interface** (one implementation today; the interface stays so another provider can be added)
 ```python
 class SearchProvider(Protocol):
     name: str
     def search(self, query: str, *, count: int = 10, timeout: float) -> list[WebResult]  # title, url, snippet
 ```
 - `BraveSearch`: `GET https://api.search.brave.com/res/v1/web/search?q=…&country=IN&count=10`, header `X-Subscription-Token: $BRAVE_API_KEY`.
-- `GoogleSearch`: Programmable Search JSON API (`GOOGLE_API_KEY`, `GOOGLE_CSE_ID`), the second option. Google has restricted
-  this API for new projects, so it's a fallback only.
 - `NullSearch`: when no key is set, uses comparables only (and says so in the proposal).
-- Selected by `SEARCH_PROVIDER=brave|google|none` (default `brave` if `BRAVE_API_KEY` is set, else `none`).
+- Selected by `SEARCH_PROVIDER=brave|none` (default `brave` if `BRAVE_API_KEY` is set).
+- **Google dropped** (verified 2026-12-23): the Custom Search JSON API is closed to new customers and shuts down on 2027-01-01.
+
+**Brave cost controls** (about $5 per 1,000 requests with a $5 monthly credit, so ≈1,000 free searches/month; a card is required)
+1. **Comparables first:** call `/api/search`; if it returns ≥ `COMPARABLES_ENOUGH` (default 5) priced matches, **skip Brave**.
+2. **Cache 24 h** keyed on the normalised product query; cache hits don't count against the budget.
+3. **Hard monthly cap** `SEARCH_MONTHLY_LIMIT` (default 900) in a Django DB counter:
+   `POST /api/internal/search-usage/ {calls:n}` → `{allowed, used, limit}` (internal token; atomic `F()` increment per
+   calendar month, owned by Backend-Dev #108). If it's denied or unreachable, use **comparables only** (fail closed, never overspend).
+4. **≤ 2 Brave calls per research attempt** (used price + new price), so at most 6 per listing (3 attempts).
+5. **Attribution:** when Brave results were used, the estimate carries `attribution: "Powered by Brave Search"`, and the
+   proposal card must show it (Frontend #111).
 
 **Pipeline** `research(details) -> Estimate`
 1. **Query:** `"{title} {key specs} used price India"` plus a second query `"{title} price"` for the new price. Never include contact info.
@@ -118,10 +127,10 @@ class SearchProvider(Protocol):
 **Budgets:** research ≤ 6 s total (web 4 s per call, comparables 3 s, run in parallel); LLM proposal ≤ 8 s (reuses the #62 deadline
 helper); the whole step stays inside the AI deadline of 22 s < Django's 25 s.
 **Caching:** in-process TTL cache (24 h, 512 entries) keyed on `provider + normalised query`; retries with new details produce a
-new key. Redis later if we scale beyond 1 instance.
-**Cost per research:** ≤ 2 web calls + 1 internal search + 1 LLM call (~600 output tokens). Paid search API calls need a
-client-approved budget (Brave bills per 1k requests; check current pricing). Cap: 3 tries per draft × 2 calls = 6 calls per listing
-at most; add a per-user daily cap (`SELLER_RESEARCH_DAILY=10`).
+new key. Redis later if we scale beyond 1 instance. Every estimate returns `usage {latency_ms per stage, web_queries, web_skipped}`.
+**Cost per research:** 0–2 Brave calls (0 when comparables suffice or the result is cached) + 1 internal search + 1 LLM call (~600 output
+tokens). The worst case is 6 Brave calls per listing; the global cap of 900/month keeps us inside the free credit. Also a per-user daily cap
+(`SELLER_RESEARCH_DAILY=10`).
 
 ## 6. Security and privacy
 - Seller endpoints require JWT; a draft is visible only to its owner (same rule as #82).
