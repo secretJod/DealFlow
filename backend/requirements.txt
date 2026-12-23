@@ -21,3 +21,13 @@ six==1.17.0
 sqlparse==0.5.5
 urllib3==2.6.3
 whitenoise==6.11.0
+# Embeddings via ONNX Runtime, no torch (#17; RAM budget): fastembed + its runtime deps.
+fastembed==0.10.0
+onnxruntime==1.32.0
+tokenizers==0.23.3
+huggingface-hub==2.8.0
+numpy==2.5.5
+loguru==0.8.0
+mmh3==5.3.2
+py-rust-stemmers==0.1.8
+tqdm==4.70.2
