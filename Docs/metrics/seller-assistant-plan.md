@@ -19,10 +19,12 @@ Every research result includes the `usage` block defined in [ADR 0003 §5](../ad
 | `latency_ms.total` | research node entry → Estimate | Estimate (#106) |
 | `web_queries` | Tavily calls made (= credits at `basic` depth) | Estimate (#106) |
 | `web_skipped` | `null` · `no_provider` · `enough_comparables` · `monthly_limit` | Estimate (#106) |
-| LLM latency, `prompt_tokens`, `completion_tokens` | the explain/summarise call | graph step (#107), **pending** |
+| `llm` | `ok` · `none` · `fallback:<reason>`. Count fallbacks as failures | step response (#107, PR #133) |
+| `prompt_tokens`, `completion_tokens` | the explain/summarise call | step response (PR #133) |
+| `llm_latency_ms`, `model`, `total_ms` | LLM time, the `GROQ_MODEL` used, full step time | step response (PR #133) |
 | price-model latency | once #24/#25 exist | later |
 
-The same fields also go into the JSON log line (#79) with `request_id`, so production can be measured without a client.
+The step response nests the Estimate fields under `usage.research`. All of them also go into a `seller_step rid=… usage=…` log line, so production can be measured without a client.
 
 ## 3. Test set
 - **Inventory:** `python manage.py seed_listings --reset` (200 listings, seed 42, #50) plus the embedding backfill (#17).
@@ -35,7 +37,7 @@ Targets are **proposed** starting points. They get confirmed against the first m
 | Metric | How | Proposed target |
 |---|---|---|
 | Proposal latency p50 / p95 | k6, 1 VU, 30 calls, cold cache excluded (warm-up 3 calls) | p95 ≤ **8 s** |
-| Stage breakdown p50 / p95 | from `usage.latency_ms.{comparables,web_used,web_new}` plus the LLM time from #107 | the slowest stage gets named in the results |
+| Stage breakdown p50 / p95 | from `usage.latency_ms.{comparables,web_used,web_new}` plus `llm_latency_ms` | the slowest stage gets named in the results |
 | Tavily credits per proposal | `usage.web_queries` × (1 basic / 2 advanced) | ≤ 2 (hard cap in code) |
 | Web-skip rate | share of proposals with `web_skipped` ≠ null, split by `no_provider` / `enough_comparables` / `monthly_limit` | track. A higher rate means less spend |
 | Monthly headroom | `/api/internal/search-usage/` `used` vs `SEARCH_MONTHLY_LIMIT` (900) | proposals/month supported ≈ 900 ÷ mean credits per proposal |
