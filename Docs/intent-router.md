@@ -36,7 +36,7 @@ QA's eval suite (#26) reuses `evals.eval_intents.load_examples()` and `evaluate(
 ## Deploy note
 The encoder is bge-small via **fastembed (ONNX Runtime, no torch)**, using a small `FastEmbedDenseEncoder` on semantic-router's base class. semantic-router's own FastEmbedEncoder pins fastembed<0.4. The first start downloads the quantized ONNX model (~35 MB); set `FASTEMBED_CACHE_DIR` and bake it into the image.
 
-**Switching from torch (2026-12-24):** semantic-router's HuggingFaceEncoder used mean pooling, while fastembed's bge uses CLS pooling (bge's intended method). Similarity scores therefore came out higher, and small talk ("hello", "tell me a joke") started matching product_search at the old threshold of 0.6. A sweep on the labelled set only gave:
+**Encoder history:** main used `HuggingFaceEncoder()` with its default model, all-MiniLM-L6-v2 (37.8% on the labelled set). #72 first switched to bge-small-en-v1.5, still via HuggingFaceEncoder (mean pooling), which reached 97.1%. **Switching from torch (2026-12-24):** that HuggingFaceEncoder mean-pooled, while fastembed's bge uses CLS pooling (bge's intended method). Similarity scores therefore came out higher, and small talk ("hello", "tell me a joke") started matching product_search at the old threshold of 0.6. A sweep on the labelled set only gave:
 
 | threshold | 0.6 | **0.65** | 0.7 | 0.72 | 0.74 |
 |---|---|---|---|---|---|

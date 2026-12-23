@@ -29,7 +29,7 @@ requires-dist = [
     { name = "groq", specifier = ">=1.0.0" },
     { name = "gunicorn" },
     { name = "python-dotenv", specifier = ">=1.2.1" },
-    { name = "semantic-router", specifier = ">=0.1.12" },
+    { name = "semantic-router", specifier = ">=0.1.12,<0.2" },
 ]
 
 [[package]]
