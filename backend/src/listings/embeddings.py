@@ -35,15 +35,34 @@ def model_id():
     return getattr(settings, "EMBEDDING_MODEL", DEFAULT_MODEL_ID)
 
 
+class FastEmbedEncoder:
+    """bge-small via fastembed (ONNX Runtime, no torch). Same ``encode`` signature
+    the pipeline always used, so tests can still swap in a fake. Checked against
+    the torch model: cosine >= 0.99999 on sample listings and queries, so vectors
+    stored by the earlier torch version stay valid (Docs/embeddings.md)."""
+
+    def __init__(self, name):
+        from fastembed import TextEmbedding
+
+        cache_dir = getattr(settings, "EMBEDDING_CACHE_DIR", None) or None
+        self._model = TextEmbedding(model_name=name, cache_dir=cache_dir)
+
+    def encode(self, texts, normalize_embeddings=True, batch_size=32):
+        vectors = list(self._model.embed(list(texts), batch_size=batch_size))
+        if normalize_embeddings:  # bge output is already unit-length; be explicit anyway
+            import numpy as np
+
+            vectors = [v / (np.linalg.norm(v) or 1.0) for v in vectors]
+        return vectors
+
+
 def get_encoder():
-    """Load the SentenceTransformer once per process (lazy: ~130 MB model)."""
+    """Load the encoder once per process (lazy: ~35 MB quantized ONNX model)."""
     global _encoder
     if _encoder is None:
         with _encoder_lock:
             if _encoder is None:
-                from sentence_transformers import SentenceTransformer
-
-                _encoder = SentenceTransformer(model_id())
+                _encoder = FastEmbedEncoder(model_id())
     return _encoder
 
 

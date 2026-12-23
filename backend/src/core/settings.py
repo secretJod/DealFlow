@@ -140,3 +140,4 @@ STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
 EMBEDDING_MODEL = os.environ.get('EMBEDDING_MODEL', 'BAAI/bge-small-en-v1.5')  # must output 384-d vectors
 EMBEDDINGS_ON_SAVE = env_bool('EMBEDDINGS_ON_SAVE', True)  # embed listings on create/update
 EMBEDDINGS_ASYNC = env_bool('EMBEDDINGS_ASYNC', True)  # off: embed inside the request (tests)
+EMBEDDING_CACHE_DIR = os.environ.get('EMBEDDING_CACHE_DIR', '')  # where fastembed keeps the ONNX model; bake into the image

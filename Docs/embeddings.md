@@ -23,5 +23,14 @@ bge v1.5 expects search **queries** (not documents) to carry the instruction
 `EMBEDDING_MODEL`, `EMBEDDINGS_ON_SAVE`, `EMBEDDINGS_ASYNC`. See [environment.md](environment.md).
 
 ## Deploy notes
-- The first call downloads about 130 MB of model weights from HuggingFace. To avoid a slow first request, warm the model at boot or run `embed_listings` during release.
-- `torch` is installed from the CPU-only wheel index (see `backend/requirements.txt`), which is much smaller than the default CUDA build.
+- **Runtime: fastembed (ONNX Runtime), no torch** (RAM budget, 2026-12-24). Same model, `BAAI/bge-small-en-v1.5`, served from the quantized ONNX export `Qdrant/bge-small-en-v1.5-onnx-Q` (~35 MB).
+- The first call downloads the model. Set `EMBEDDING_CACHE_DIR` and bake it into the image so production never downloads at runtime (DevOps).
+- **Parity with the old torch vectors** (12 listings + 8 queries, incl. Hindi): cosine **min 0.9999977**, max element difference 5.3e-4. Search top-3 was identical for 8/8 queries, including fastembed queries against vectors stored by torch. **Stored embeddings stay valid; no re-embed is needed.**
+- Measured on macOS arm64:
+
+| | torch (sentence-transformers, CPU wheels) | fastembed |
+|---|---|---|
+| Installed packages | 633 MB | 159 MB |
+| Peak RSS, load + encode 32 texts | 310 MB | 274 MB |
+| Cold load + encode | 9.2 s | 0.6 s |
+
