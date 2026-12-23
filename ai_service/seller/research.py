@@ -23,9 +23,8 @@ CACHE_TTL = float(os.getenv("SEARCH_CACHE_TTL_SECONDS", str(24 * 3600)))
 CACHE_MAX = 512
 MIN_PRICE, MAX_PRICE = 100, 100_000_000
 MIN_POINTS = 3
-# Brave costs ~$5/1k requests: only search the web when our own comparables are thin (ADR 0003 §5).
+# Web search has a monthly quota: only search when our own comparables are thin (ADR 0003 §5).
 COMPARABLES_ENOUGH = int(os.getenv("COMPARABLES_ENOUGH", "5"))
-BRAVE_ATTRIBUTION = "Powered by Brave Search"
 
 CONDITION_FACTOR = {"new": 1.0, "like_new": 0.9, "good": 0.8, "fair": 0.65, "poor": 0.5}
 
@@ -66,7 +65,6 @@ class Estimate:
     provider: str = "none"
     errors: list[str] = field(default_factory=list)
     usage: dict = field(default_factory=dict)   # latency_ms per stage, web_queries, cache
-    attribution: str | None = None               # shown on the proposal card when web results were used
 
     def to_dict(self):
         return asdict(self)
@@ -86,34 +84,37 @@ class NullSearch:
         return []
 
 
-class BraveSearch:
-    name = "brave"
-    URL = "https://api.search.brave.com/res/v1/web/search"
+class TavilySearch:
+    """Tavily Search API (client decision 2026-12-23): 1,000 free credits/month, no card,
+    returns cleaned page content. `basic` depth = 1 credit; `advanced` (2 credits) only via TAVILY_SEARCH_DEPTH.
+    Future providers (Exa, Serper, Brave) only need to implement SearchProvider."""
+    name = "tavily"
+    URL = "https://api.tavily.com/search"
 
-    def __init__(self, api_key: str, session: requests.Session | None = None):
+    def __init__(self, api_key: str, session: requests.Session | None = None, depth: str | None = None):
         self.api_key = api_key
         self.http = session or requests.Session()
+        self.depth = depth or os.getenv("TAVILY_SEARCH_DEPTH", "basic")
 
     def search(self, query, *, count=10, timeout=WEB_TIMEOUT):
-        r = self.http.get(
+        r = self.http.post(
             self.URL,
-            params={"q": query, "count": count, "country": "IN", "search_lang": "en"},
-            headers={"X-Subscription-Token": self.api_key, "Accept": "application/json"},
+            json={"query": query, "search_depth": self.depth, "max_results": min(count, 10),
+                  "country": "india", "include_answer": False, "include_raw_content": False},
+            headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
             timeout=timeout,
         )
         r.raise_for_status()
-        items = (r.json().get("web") or {}).get("results") or []
-        return [WebResult(i.get("title", ""), i.get("url", ""),
-                          " ".join([i.get("description", "")] + (i.get("extra_snippets") or [])))
-                for i in items]
+        return [WebResult(i.get("title", ""), i.get("url", ""), (i.get("content") or "")[:1500])
+                for i in r.json().get("results") or []]
 
 
 def provider_from_env(env=os.environ) -> SearchProvider:
     choice = (env.get("SEARCH_PROVIDER") or "").strip().lower()
     if not choice:
-        choice = "brave" if env.get("BRAVE_API_KEY") else "none"
-    if choice == "brave" and env.get("BRAVE_API_KEY"):
-        return BraveSearch(env["BRAVE_API_KEY"])
+        choice = "tavily" if env.get("TAVILY_API_KEY") else "none"
+    if choice == "tavily" and env.get("TAVILY_API_KEY"):
+        return TavilySearch(env["TAVILY_API_KEY"])
     return NullSearch()
 
 
@@ -234,7 +235,7 @@ def _web_points(results: list[WebResult], kind: str) -> list[PricePoint]:
 def research(details: dict, *, provider: SearchProvider | None = None,
              comparables: Callable[[str], list[PricePoint]] | None = None,
              budget: SearchBudget | None = None) -> Estimate:
-    """Comparables first; Brave only when they are thin, within the monthly budget (<= 2 calls)."""
+    """Comparables first; web search only when they are thin, within the monthly budget (<= 2 calls)."""
     provider = provider or default_provider()
     comparables = comparables or search_comparables
     budget = budget or DjangoBudget()
@@ -287,16 +288,15 @@ def research(details: dict, *, provider: SearchProvider | None = None,
     missing = missing_details(details)
     latency["total"] = int((time.monotonic() - t0) * 1000)
     usage = {"latency_ms": latency, "web_queries": web_calls, "web_skipped": web_skipped}
-    attribution = BRAVE_ATTRIBUTION if provider.name == "brave" and (used or new) else None
     if len(set(kept)) == 0 or len(kept) < MIN_POINTS:
         return Estimate(None, None, None, len(points), "none" if not kept else "low",
                         sources=_sources(points, kept), missing=missing,
-                        provider=provider.name, errors=errors, usage=usage, attribution=attribution)
+                        provider=provider.name, errors=errors, usage=usage)
     q1, med, q3 = statistics.quantiles(kept, n=4, method="inclusive")
     distinct_sources = len({p.source for p in points if p.price in kept})
     confidence = "high" if distinct_sources >= 6 else "medium" if distinct_sources >= 3 else "low"
     return Estimate(_round100(med), _round100(q1), _round100(q3), distinct_sources, confidence,
-                    sources=_sources(points, kept), missing=missing, provider=provider.name, errors=errors, usage=usage, attribution=attribution)
+                    sources=_sources(points, kept), missing=missing, provider=provider.name, errors=errors, usage=usage)
 
 
 def _sources(points: list[PricePoint], kept: list[int], limit=5) -> list[dict]:

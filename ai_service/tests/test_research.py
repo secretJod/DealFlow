@@ -149,9 +149,10 @@ def test_cache_is_bounded():
 
 @pytest.mark.parametrize("env,name", [
     ({}, "none"),
-    ({"BRAVE_API_KEY": "k"}, "brave"),
+    ({"TAVILY_API_KEY": "k"}, "tavily"),
+    ({"SEARCH_PROVIDER": "brave", "BRAVE_API_KEY": "k"}, "none"),  # future provider, not implemented
     ({"SEARCH_PROVIDER": "google", "GOOGLE_API_KEY": "k"}, "none"),  # Google dropped (API sunset 2027-01-01)
-    ({"SEARCH_PROVIDER": "none", "BRAVE_API_KEY": "k"}, "none"),
+    ({"SEARCH_PROVIDER": "none", "TAVILY_API_KEY": "k"}, "none"),
 ])
 def test_provider_from_env(env, name):
     assert R.provider_from_env(env).name == name
@@ -168,16 +169,17 @@ class FakeResp:
         return self.data
 
 
-def test_brave_request_and_parsing():
+def test_tavily_request_and_parsing():
     class Session:
-        def get(self, url, params, headers, timeout):
-            self.args = (url, params, headers, timeout)
-            return FakeResp({"web": {"results": [{"title": "T", "url": "u", "description": "₹1,000",
-                                                  "extra_snippets": ["more"]}]}})
+        def post(self, url, json, headers, timeout):
+            self.args = (url, json, headers, timeout)
+            return FakeResp({"results": [{"title": "T", "url": "u", "content": "Used ₹1,000", "score": 0.9}]})
     s = Session()
-    out = R.BraveSearch("secret", session=s).search("iphone", timeout=2)
-    assert out[0].url == "u" and "more" in out[0].snippet
-    assert s.args[2]["X-Subscription-Token"] == "secret" and s.args[1]["country"] == "IN" and s.args[3] == 2
+    out = R.TavilySearch("tvly-secret", session=s).search("iphone", timeout=2)
+    assert out[0].url == "u" and "₹1,000" in out[0].snippet
+    url, body, headers, timeout = s.args
+    assert url == "https://api.tavily.com/search" and headers["Authorization"] == "Bearer tvly-secret"
+    assert body["search_depth"] == "basic" and body["query"] == "iphone" and timeout == 2
 
 
 def test_comparables_parses_search_api():
@@ -208,20 +210,18 @@ def many_listings(n):
     return [R.PricePoint(30000 + i * 100, f"listing:{i}", "iPhone", "listing") for i in range(n)]
 
 
-def test_enough_comparables_skip_brave():
+def test_enough_comparables_skip_web_search():
     provider, budget = FakeProvider({"used": USED}), Budget(True)
     est = R.research({"title": "iPhone"}, provider=provider, comparables=comparables_stub(many_listings(5)), budget=budget)
     assert provider.calls == [] and budget.asked == []
-    assert est.usage["web_skipped"] == "enough_comparables" and est.attribution is None
+    assert est.usage["web_skipped"] == "enough_comparables"
     assert est.suggested is not None
 
 
-def test_thin_comparables_call_brave_at_most_twice_and_attribute():
+def test_thin_comparables_call_web_at_most_twice():
     provider, budget = FakeProvider({"used price": USED}), Budget(True)
-    provider.name = "brave"
     est = R.research({"title": "iPhone 13"}, provider=provider, comparables=comparables_stub(LISTINGS), budget=budget)
     assert len(provider.calls) == 2 and budget.asked == [2] and est.usage["web_queries"] == 2
-    assert est.attribution == "Powered by Brave Search"
 
 
 def test_monthly_limit_falls_back_to_comparables_only():
