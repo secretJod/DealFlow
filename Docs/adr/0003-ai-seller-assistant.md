@@ -65,7 +65,7 @@ sequenceDiagram
   participant A as AI /v2/seller/step
   participant R as Research node
   participant Q as /api/search
-  participant W as Brave Search
+  participant W as Tavily Search
   participant L as Groq LLM
   S->>D: POST /api/seller/step {draft_id?, event: choose help}
   D->>D: create draft Listing (status=draft) + Conversation (#68)
@@ -91,26 +91,28 @@ sequenceDiagram
 ```
 
 ## 5. Research node
-**Interface** (one implementation today; the interface stays so another provider can be added)
+**Interface** (one implementation today; Exa, Serper or Brave can be added later by implementing it, no code now)
 ```python
 class SearchProvider(Protocol):
     name: str
     def search(self, query: str, *, count: int = 10, timeout: float) -> list[WebResult]  # title, url, snippet
 ```
-- `BraveSearch`: `GET https://api.search.brave.com/res/v1/web/search?q=…&country=IN&count=10`, header `X-Subscription-Token: $BRAVE_API_KEY`.
+- `TavilySearch` (**client decision 2026-12-23**): `POST https://api.tavily.com/search`, `Authorization: Bearer $TAVILY_API_KEY`,
+  `{query, search_depth:"basic", max_results:10, country:"india"}`. 1,000 free credits/month, no card, and it returns cleaned page
+  content (better snippets for price parsing). `basic` = 1 credit; `advanced` (2 credits) only via `TAVILY_SEARCH_DEPTH=advanced`, if
+  QA shows basic misses prices.
 - `NullSearch`: when no key is set, uses comparables only (and says so in the proposal).
-- Selected by `SEARCH_PROVIDER=brave|none` (default `brave` if `BRAVE_API_KEY` is set).
-- **Google dropped** (verified 2026-12-23): the Custom Search JSON API is closed to new customers and shuts down on 2027-01-01.
+- Selected by `SEARCH_PROVIDER=tavily|none` (default `tavily` if `TAVILY_API_KEY` is set).
+- Not chosen: Brave (card required, ~$5/1k after a $5 credit, attribution), Google Custom Search JSON API (closed to new customers,
+  sunset 2027-01-01).
 
-**Brave cost controls** (about $5 per 1,000 requests with a $5 monthly credit, so ≈1,000 free searches/month; a card is required)
-1. **Comparables first:** call `/api/search`; if it returns ≥ `COMPARABLES_ENOUGH` (default 5) priced matches, **skip Brave**.
-2. **Cache 24 h** keyed on the normalised product query; cache hits don't count against the budget.
-3. **Hard monthly cap** `SEARCH_MONTHLY_LIMIT` (default 900) in a Django DB counter:
+**Search quota controls**
+1. **Comparables first:** call `/api/search`; if it returns ≥ `COMPARABLES_ENOUGH` (default 5) priced matches, **skip web search**.
+2. **Cache 24 h** keyed on the normalised product query; cache hits don't count against the quota.
+3. **Hard monthly cap** `SEARCH_MONTHLY_LIMIT` (default 900, below Tavily's 1,000 free) in a Django DB counter:
    `POST /api/internal/search-usage/ {calls:n}` → `{allowed, used, limit}` (internal token; atomic `F()` increment per
-   calendar month, owned by Backend-Dev #108). If it's denied or unreachable, use **comparables only** (fail closed, never overspend).
-4. **≤ 2 Brave calls per research attempt** (used price + new price), so at most 6 per listing (3 attempts).
-5. **Attribution:** when Brave results were used, the estimate carries `attribution: "Powered by Brave Search"`, and the
-   proposal card must show it (Frontend #111).
+   calendar month, owned by Backend-Dev #108). If it's denied or unreachable, use **comparables only** (fail closed).
+4. **≤ 2 Tavily calls per research attempt** (used price + new price), so at most 6 per listing (3 attempts).
 
 **Pipeline** `research(details) -> Estimate`
 1. **Query:** `"{title} {key specs} used price India"` plus a second query `"{title} price"` for the new price. Never include contact info.
@@ -128,8 +130,8 @@ class SearchProvider(Protocol):
 helper); the whole step stays inside the AI deadline of 22 s < Django's 25 s.
 **Caching:** in-process TTL cache (24 h, 512 entries) keyed on `provider + normalised query`; retries with new details produce a
 new key. Redis later if we scale beyond 1 instance. Every estimate returns `usage {latency_ms per stage, web_queries, web_skipped}`.
-**Cost per research:** 0–2 Brave calls (0 when comparables suffice or the result is cached) + 1 internal search + 1 LLM call (~600 output
-tokens). The worst case is 6 Brave calls per listing; the global cap of 900/month keeps us inside the free credit. Also a per-user daily cap
+**Cost per research:** 0–2 Tavily calls (0 when comparables suffice or the result is cached) + 1 internal search + 1 LLM call (~600 output
+tokens). The worst case is 6 Tavily credits per listing; the global cap of 900/month keeps us inside the free 1,000. Also a per-user daily cap
 (`SELLER_RESEARCH_DAILY=10`).
 
 ## 6. Security and privacy
@@ -142,5 +144,5 @@ tokens). The worst case is 6 Brave calls per listing; the global cap of 900/mont
 ## 7. Consequences
 + No new heavy dependency; deterministic, tested transitions; pricing is auditable (sources + numbers from code).
 + Django holds all state, so scaling or restarting the AI service loses nothing.
-− A search API is a new paid dependency with a new secret (client decision: budget and key).
+− A new external dependency and secret (`TAVILY_API_KEY`; the free tier needs no card).
 − Web price parsing is heuristic; quality is measured in QA (#112) on 20 sample products.
