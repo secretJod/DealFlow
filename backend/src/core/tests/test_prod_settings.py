@@ -62,3 +62,16 @@ class SecurityHeaderTests(TestCase):
         self.assertEqual(resp["X-Content-Type-Options"], "nosniff")
         self.assertEqual(resp["X-Frame-Options"], "DENY")
         self.assertEqual(resp["Referrer-Policy"], "strict-origin-when-cross-origin")
+
+
+class CollectStaticTests(SimpleTestCase):
+    def test_collectstatic_builds_manifest(self):
+        """Regression (DevOps on #93): cloudinary_storage above staticfiles broke the manifest."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            r = run_django(SETUP + "from django.test import override_settings; "
+                           "from django.core.management import call_command; "
+                           f"override_settings(STATIC_ROOT={tmp!r}).enable(); "
+                           "call_command('collectstatic', interactive=False, verbosity=0)")
+            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+            self.assertTrue(os.path.exists(os.path.join(tmp, "staticfiles.json")))

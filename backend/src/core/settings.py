@@ -67,8 +67,10 @@ INSTALLED_APPS = [
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
-    'cloudinary_storage',  # Must be above staticfiles
     'django.contrib.staticfiles',
+    # Below staticfiles so Django's collectstatic wins (WhiteNoise serves static);
+    # above it, cloudinary_storage's override skips files and the manifest fails.
+    'cloudinary_storage',
     'django.contrib.postgres',   # pgvector HnswIndex (issue #16)
     'cloudinary',          # Cloudinary support
     'rest_framework',
