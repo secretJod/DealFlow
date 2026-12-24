@@ -214,29 +214,50 @@ class PreviewEventTests(DraftBase):
 class EditSurvivesStepTests(DraftBase):
     """Regression (Architect): the graph echoes the ORIGINAL title/description in state.fields."""
 
-    @mock.patch("src.listings.drafts.requests.post")
-    def test_edit_then_more_steps_then_publish_keeps_edit(self, post):
+    def setup_edit(self, post):
         draft_id = self.new_draft()
-        self.complete(draft_id)  # seller's original: title "iPhone 13", description from complete()
+        self.complete(draft_id)
         Listing.objects.filter(pk=draft_id).update(description="Blue phone", agent_state={"node": "preview"})
-        original_fields = {"title": "iPhone 13", "description": "Blue phone", "price": 38000}
-        edited = "Blue iPhone 13, barely used. ₹38000 in Pune."
-        post.return_value = ai_reply({"node": "preview", "fields": {**original_fields, "text_source": "edited"}},
+        self.original_fields = {"title": "iPhone 13", "description": "Blue phone", "price": 38000}
+        self.edited = "Blue iPhone 13, barely used. ₹38000 in Pune."
+        post.return_value = ai_reply({"node": "preview", "fields": {**self.original_fields, "text_source": "edited"}},
                                      ad_text={"text_source": "edited", "publish_title": "iPhone 13",
-                                              "publish_description": edited})
+                                              "publish_description": self.edited})
         self.client.post("/api/seller/step", {"draft_id": draft_id, "event": {
-            "type": "edit", "field": "description", "text": edited}}, format="json")
-        self.assertEqual(Listing.objects.get(pk=draft_id).description, edited)
+            "type": "edit", "field": "description", "text": self.edited}}, format="json")
+        return draft_id
 
-        # a later step (e.g. rewrite) still echoes the original wording
-        post.return_value = ai_reply({"node": "preview", "fields": original_fields})
+    def publish_with(self, post, draft_id, ad_text):
+        post.return_value = ai_reply({"node": "done"}, actions=["publish_draft"], ad_text=ad_text)
+        self.assertEqual(self.client.post(f"/api/listings/drafts/{draft_id}/publish/").status_code, 200)
+        return Listing.objects.get(pk=draft_id)
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_edit_then_step_then_publish_keeps_edit(self, post):
+        draft_id = self.setup_edit(post)
+        post.return_value = ai_reply({"node": "preview", "fields": self.original_fields})  # echoes original
+        self.client.post("/api/seller/step", {"draft_id": draft_id, "event": {"type": "answer", "text": "ok"}},
+                         format="json")
+        d = Listing.objects.get(pk=draft_id)
+        self.assertEqual((d.description, d.text_source), (self.edited, "edited"))
+        d = self.publish_with(post, draft_id, {"text_source": "edited", "publish_title": "iPhone 13",
+                                               "publish_description": self.edited})
+        self.assertEqual((d.description, d.status, d.original_description),
+                         (self.edited, "published", "Blue phone"))
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_edit_then_rewrite_publishes_new_ai_text(self, post):
+        draft_id = self.setup_edit(post)
+        new_ai = {"ai_title": "iPhone 13, well kept", "ai_description": "Blue iPhone 13. ₹38,000, Pune."}
+        post.return_value = ai_reply({"node": "preview", "fields": {**self.original_fields, **new_ai,
+                                                                     "text_source": "ai"}},
+                                     ad_text={**new_ai, "text_source": "ai", "publish_title": new_ai["ai_title"],
+                                              "publish_description": new_ai["ai_description"]})
         self.client.post("/api/seller/step", {"draft_id": draft_id, "event": {"type": "rewrite"}}, format="json")
         d = Listing.objects.get(pk=draft_id)
-        self.assertEqual((d.description, d.text_source), (edited, "edited"))
-
-        post.return_value = ai_reply({"node": "done"}, actions=["publish_draft"], ad_text={
-            "text_source": "edited", "publish_title": "iPhone 13", "publish_description": edited})
-        self.assertEqual(self.client.post(f"/api/listings/drafts/{draft_id}/publish/").status_code, 200)
-        d = Listing.objects.get(pk=draft_id)
-        self.assertEqual((d.description, d.status), (edited, "published"))
-        self.assertEqual(d.original_description, "Blue phone")  # seller's first wording kept
+        self.assertEqual((d.text_source, d.ai_title), ("ai", "iPhone 13, well kept"))
+        self.assertEqual(d.description, self.edited)  # the edit stays in the column, not overwritten
+        d = self.publish_with(post, draft_id, {"text_source": "ai", "publish_title": new_ai["ai_title"],
+                                               "publish_description": new_ai["ai_description"]})
+        self.assertEqual((d.title, d.description), (new_ai["ai_title"], new_ai["ai_description"]))
+        self.assertEqual(d.original_description, "Blue phone")  # first wording kept
