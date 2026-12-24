@@ -43,6 +43,20 @@ class SellerFieldsMixin(serializers.Serializer):
             raise serializers.ValidationError("Price must be more than ₹0.")
         return value
 
+    # Drafts (#108) may be incomplete; a direct listing create may not.
+    require_listing_fields = True
+    LISTING_REQUIRED = ("title", "description", "price", "category", "location")
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if self.require_listing_fields:
+            creating = self.instance is None
+            missing = {f: "This field is required." for f in self.LISTING_REQUIRED
+                       if (creating or f in attrs) and attrs.get(f) in (None, "")}
+            if missing:
+                raise serializers.ValidationError(missing)
+        return attrs
+
 
 from rest_framework import serializers
 from .models import Listing
