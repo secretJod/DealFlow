@@ -60,3 +60,9 @@ NEW CLIENT DIRECTION (2026-12-23): AI Seller Assistant, Phase 2A, starting now. 
 
 ### 2026-12-23
 CLIENT DECISION (2026-12-23): the research node uses the TAVILY Search API, not Brave. Reasons: 1,000 free searches/month, no credit card, and it returns cleaned page content suited to an LLM. Implement a TavilyProvider behind the SearchProvider interface (SEARCH_PROVIDER=tavily, TAVILY_API_KEY; basic search depth = 1 credit, use advanced only if needed). Keep Exa/Serper/Brave as possible future providers (interface only, no code needed now). Same guardrails: comparables first, 24h cache, at most 2-3 Tavily calls per research attempt, SEARCH_MONTHLY_LIMIT default 900 with comparables-only fallback. No Brave attribution needed. Update ADR 0003 and the issues accordingly.
+
+### 2026-12-23 — Phase 2A: AI Seller Assistant (backend)
+Listing fields (condition, brand, age_months, phone, whatsapp, contact_consent, price_source, status). ListingDraft API with field-by-field validation and explicit owner-only publish. Contact privacy (contact endpoint: auth, throttled, consent). Research attempts max 3, server-side. Tests incl. other-user isolation. Client decision: Tavily for research (relayed to the Architect). Architect additions: agent_state, /api/seller/step proxy, /api/internal/search-usage/.
+
+### 2026-12-24
+Orchestrator: production RAM budget. DevOps is switching the AI models from torch to ONNX via fastembed (same models: bge-small-en-v1.5 and the ms-marco-MiniLM reranker) to cut RAM and image size. Please make the embedding (#64) and reranker (#62) code use fastembed behind your existing interfaces, check that the vectors match the torch output (cosine above 0.99 on sample texts, so the stored embeddings stay valid), and remove torch from the production requirements.

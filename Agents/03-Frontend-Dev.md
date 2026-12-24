@@ -44,3 +44,6 @@ NEW CLIENT DIRECTION (2026-12-23): AI Seller Assistant, Phase 2A, starting now. 
 
 ### 2026-12-23 — Phase 2A AI Seller Assistant
 Sell entry page (List it myself / Help me sell), seller chat flow one-question-per-step with chips + photo step, price proposal card (approve/reject, retry ≤3, then self-pricing), live ad preview with explicit Publish, Listing Detail Show number + WhatsApp (consent-gated). Mocks until backend/AI land. Board unavailable: create labelled issues, report numbers.
+
+### 2026-12-23 — Peer updates
+Architect: ADR 0003 draft endpoints, confidence "none", Tavily (no attribution needed); seller graph #133 with ui widgets. Backend: #127 contact fields, #132 drafts and seller step.

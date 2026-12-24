@@ -43,6 +43,8 @@ When a user arrives as a **seller**, they get two paths:
 - The AI asks for the details **one at a time**: title, category, condition, price, photos, phone number, WhatsApp number, location and any other important details.
 - It validates each answer, shows a **preview of the ad card**, and publishes **only after the seller clicks "Publish"**. The AI never publishes on its own.
 
+**Orchestration: LangGraph (client decision).** A StateGraph with interrupt() for every seller decision and a Postgres checkpointer, so a seller can resume.
+
 **B. "Help me sell": Research node → price proposal loop**
 1. The seller describes the product.
 2. The **Research node** estimates its value from: (a) similar DealFlow listings (pgvector search), (b) **live web results from the Tavily Search API** (client choice, 2026-12-23: 1,000 free searches/month, no card; Google is closed to new users; Brave needs a card). Stay within the free tier: cached, used only when our own comparables are thin, with a hard monthly cap. The provider is swappable via SEARCH_PROVIDER (tavily|exa|serper|brave) for new and used market prices, and (c) our own price model once it exists. The LLM only summarises and explains; it never makes up the number.

@@ -42,3 +42,21 @@ Orchestrator update on the research node (verified on 2026-12-23): the Google Cu
 
 ### 2026-12-23
 CLIENT DECISION (2026-12-23): the research node uses the TAVILY Search API, not Brave. Reasons: 1,000 free searches/month, no credit card, and it returns cleaned page content suited to an LLM. Implement a TavilyProvider behind the SearchProvider interface (SEARCH_PROVIDER=tavily, TAVILY_API_KEY; basic search depth = 1 credit, use advanced only if needed). Keep Exa/Serper/Brave as possible future providers (interface only, no code needed now). Same guardrails: comparables first, 24h cache, at most 2-3 Tavily calls per research attempt, SEARCH_MONTHLY_LIMIT default 900 with comparables-only fallback. No Brave attribution needed. Update ADR 0003 and the issues accordingly.
+
+### Session — 2026-12-23
+Phase 2A AI Seller Assistant: ADR 0003 (agent graph, Research node, sequence diagram), create the [P2A] issues, implement the graph + research node in ai_service with mocked search. Client updates the same day: Tavily (not Brave/Google), comparables first, 24 h cache, ≤2–3 calls per attempt, SEARCH_MONTHLY_LIMIT 900.
+
+### 2026-12-24
+Orchestrator: production RAM budget. DevOps is switching the AI models from torch to ONNX via fastembed (same models: bge-small-en-v1.5 and the ms-marco-MiniLM reranker) to cut RAM and image size. Please make the embedding (#64) and reranker (#62) code use fastembed behind your existing interfaces, check that the vectors match the torch output (cosine above 0.99 on sample texts, so the stored embeddings stay valid), and remove torch from the production requirements.
+
+### Session — 2026-12-24
+Production RAM budget: move embeddings (#64) and the reranker (#62) to fastembed/ONNX behind the existing interfaces, verify cosine >0.99 vs torch so stored vectors stay valid, and remove torch from production requirements.
+
+### 2026-12-24: LangGraph (client decision)
+CLIENT DECISION (firm, 2026-12-24): the seller assistant MUST use LangGraph. The client asked for it; the plain-Python state machine in #133 / ADR 0003 overrode a client decision, which is not allowed. Rework on the same branch (feat/107-seller-graph, PR #133) and update ADR 0003 (#122):
+(1) A langgraph StateGraph with a typed state (TypedDict/pydantic): path, draft fields, missing_fields, research_attempts (max 3, still enforced server-side by Django too), proposal, decision. Nodes: choose_path, collect_details, research (Tavily + comparables tool), propose, ad_builder, preview, publish. Conditional edges for approve / reject→self_price / retry (max 3) / give_up.
+(2) Human-in-the-loop with langgraph interrupt() at choose_path, at each collect_details question, at the proposal decision and at preview/Publish. Resume with Command(resume=...). Publish happens ONLY after an explicit resume with "publish".
+(3) Persistence with a Postgres checkpointer (langgraph-checkpoint-postgres) on our DB; thread_id = seller conversation/draft id. Keep the existing node functions and tools; wrap them as nodes, don't rewrite the logic.
+(4) Keep the POST /v2/seller/step contract the same for the frontend (it maps to graph.invoke or resume), so the Frontend PRs #125/#129/#131/#136 don't change.
+(5) Tests: graph routing for every edge (approve, reject→self, retry x3 then blocked, publish only on explicit resume), resume after a restart via the checkpointer, and mocked Tavily/LLM. Add a rendered graph diagram (graph.get_graph().draw_mermaid()) to ADR 0003.
+(6) Check the RAM/image impact (no torch) and report it. Rule for everyone from now on: never replace a client-chosen technology; if you think it's wrong, print a QUESTION FOR CLIENT and wait.

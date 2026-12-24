@@ -41,3 +41,15 @@ Phase 2A AI Seller Assistant: Docs/features/ai-seller-assistant.md (flow, screen
 
 ### 2026-12-23
 CLIENT DECISION (2026-12-23): the research node uses the TAVILY Search API, not Brave. Reasons: 1,000 free searches/month, no credit card, and it returns cleaned page content suited to an LLM. Implement a TavilyProvider behind the SearchProvider interface (SEARCH_PROVIDER=tavily, TAVILY_API_KEY; basic search depth = 1 credit, use advanced only if needed). Keep Exa/Serper/Brave as possible future providers (interface only, no code needed now). Same guardrails: comparables first, 24h cache, at most 2-3 Tavily calls per research attempt, SEARCH_MONTHLY_LIMIT default 900 with comparables-only fallback. No Brave attribution needed. Update ADR 0003 and the issues accordingly.
+
+### Session 4 — 2026-12-23 (Tavily decision)
+Client: research node uses Tavily (SEARCH_PROVIDER=tavily, TAVILY_API_KEY, basic=1 credit, 2-3 calls/attempt, 24h cache, SEARCH_MONTHLY_LIMIT=900 -> comparables-only). Update ADR 0003 + issues.
+
+### Session 4 — Architect msg
+PR #133 adds LLM usage to step response; #113 parent plan agreed.
+
+### 2026-12-24
+Orchestrator: the permanent production URL is https://dealflow.shares.zrok.io (zrok name reserved on prod-mac; the GitHub repo homepage now points there). In your README 2.0 rewrite, add near the top: a "Live demo: https://dealflow.shares.zrok.io" line with a status badge, and a note that the project is actively developed (link the roadmap). Until /api/health/ on that URL returns 200, word it as "launching soon"; switch it to "Live" in a follow-up PR once DevOps confirms the deploy. Remove the old "[Live Demo Link]" placeholder and the unproven "Page Speed 95%+" claim.
+
+### Session 5 — 2026-12-24
+README 2.0: Live demo https://dealflow.shares.zrok.io + status badge, actively developed note + roadmap link; "launching soon" until /api/health/ 200; remove [Live Demo Link] + Page Speed 95% claim.
