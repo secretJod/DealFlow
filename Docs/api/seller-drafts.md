@@ -29,9 +29,11 @@ The LangGraph `write_ad` node (AI service) writes a polished title (≤ 70 chars
 
 | Field | Who writes it | Notes |
 |---|---|---|
-| `title`, `description` | seller (and the collect step) | The seller's own text until publish. `edit{field,text}` → the frontend PATCHes it with `text_source:"edited"`. |
+| `title`, `description` | seller (form PATCH, the collect step, or the preview `edit{field,text}` event) | The seller's own text until publish. An `edit` event via `/api/seller/step` is stored here with phone numbers hidden (`[number hidden]`) and sets `text_source=edited`. |
 | `ai_title` (≤ 70), `ai_description` | **AI only**, via `state.fields` on `/api/seller/step` | Read-only for clients. |
-| `text_source` | seller (PATCH) or AI | `original` \| `ai` \| `edited`. `ai` needs AI text present (else 400). |
+| `text_source` | **AI / step proxy only** | `original` \| `ai` \| `edited`. The preview buttons are graph events (use_ai_text, keep_original, edit, rewrite): **one write path**, no direct PATCH. `ai` is refused if there's no AI text. |
 | `original_title`, `original_description` | Django at publish | The seller's wording, kept when the AI text is applied. |
 
-**Publish:** with `text_source=ai`, the AI text becomes the public title/description and the seller's text moves to `original_*`. **No-new-facts guard:** every number in the AI text must appear in the seller's input (text, price, age, brand, location, category; `38,000` = `38000`). If not, Django logs it, publishes the seller's original text and sets `text_source=original`. This backs up the same check in `write_ad`.
+**Publish:** AI-assisted drafts use the graph's `ad_text.publish_title` / `publish_description` from the publish response; manual drafts use `text_source`. With AI text, the AI text becomes the public title/description and the seller's text moves to `original_*`. **No-new-facts guard:** every number in the AI text must appear in the seller's input (text, price, age, brand, location, category; `38,000` = `38000`). If not, Django logs it, publishes the seller's original text and sets `text_source=original`. This backs up the same check in `write_ad`.
+
+**Phone scrub:** every text value in a step event (answers, edits) has Indian mobile numbers replaced with `[number hidden]` before it reaches the AI or is stored.

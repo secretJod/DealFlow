@@ -83,11 +83,17 @@ class AiAdTextApiTests(DraftBase):
         d = Listing.objects.get(pk=draft_id)
         self.assertEqual((d.ai_title, d.ai_description), ("", ""))
 
-    def test_use_ai_text_requires_ai_text(self):
+    def test_text_source_not_patchable_by_client(self):
+        draft_id = self.ai_text_draft("AI title", "AI text")
+        self.client.patch(f"/api/listings/drafts/{draft_id}/", {"text_source": "ai"}, format="json")
+        self.assertEqual(Listing.objects.get(pk=draft_id).text_source, "original")
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_ai_cannot_choose_ai_text_that_does_not_exist(self, post):
+        post.return_value = ai_reply({"node": "preview", "fields": {"text_source": "ai"}})
         draft_id = self.new_draft()
-        r = self.client.patch(f"/api/listings/drafts/{draft_id}/", {"text_source": "ai"}, format="json")
-        self.assertEqual(r.status_code, 400)
-        self.assertIn("text_source", r.data)
+        self.step(draft_id=draft_id, event={"type": "use_ai_text"})
+        self.assertEqual(Listing.objects.get(pk=draft_id).text_source, "original")
 
     @mock.patch("src.listings.drafts.requests.post")
     def test_step_proxy_stores_ai_text_from_write_ad(self, post):
@@ -113,7 +119,7 @@ class AiAdTextApiTests(DraftBase):
 
     def test_publish_with_ai_text_keeps_original(self):
         draft_id = self.ai_text_draft("iPhone 13 – good condition", "Clean iPhone 13. ₹38,000, Pune.")
-        self.client.patch(f"/api/listings/drafts/{draft_id}/", {"text_source": "ai"}, format="json")
+        Listing.objects.filter(pk=draft_id).update(text_source="ai")
         r = self.client.post(f"/api/listings/drafts/{draft_id}/publish/")
         self.assertEqual(r.status_code, 200, r.data)
         d = Listing.objects.get(pk=draft_id)
@@ -123,7 +129,7 @@ class AiAdTextApiTests(DraftBase):
 
     def test_publish_falls_back_when_ai_text_invents_numbers(self):
         draft_id = self.ai_text_draft("iPhone 13 256GB", "Comes with 6 months warranty")
-        self.client.patch(f"/api/listings/drafts/{draft_id}/", {"text_source": "ai"}, format="json")
+        Listing.objects.filter(pk=draft_id).update(text_source="ai")
         r = self.client.post(f"/api/listings/drafts/{draft_id}/publish/")
         self.assertEqual(r.status_code, 200)
         d = Listing.objects.get(pk=draft_id)
@@ -133,8 +139,72 @@ class AiAdTextApiTests(DraftBase):
     def test_keep_original_and_edited_publish_seller_text(self):
         for source, patch in [("original", {}), ("edited", {"title": "iPhone 13, mint"})]:
             draft_id = self.ai_text_draft("AI title", "AI text")
-            self.client.patch(f"/api/listings/drafts/{draft_id}/", {"text_source": source, **patch}, format="json")
+            Listing.objects.filter(pk=draft_id).update(text_source=source, **patch)
             self.assertEqual(self.client.post(f"/api/listings/drafts/{draft_id}/publish/").status_code, 200)
             d = Listing.objects.get(pk=draft_id)
             self.assertEqual(d.title, patch.get("title", "iPhone 13"), source)
             self.assertEqual(d.text_source, source)
+
+
+@mock.patch.dict(os.environ, {"FLASK_AI_URL": "http://ai:5001", "INTERNAL_API_TOKEN": "tok"})
+class PreviewEventTests(DraftBase):
+    """Preview buttons arrive as /api/seller/step events (Architect's graph, Frontend #129)."""
+
+    def step(self, **body):
+        return self.client.post("/api/seller/step", body, format="json")
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_edit_event_stores_scrubbed_text_and_marks_edited(self, post):
+        post.return_value = ai_reply({"node": "preview", "fields": {}})
+        draft_id = self.new_draft(title="iPhone 13")
+        self.step(draft_id=draft_id, event={"type": "edit", "field": "description",
+                                             "text": "Mint condition, call 98765 43210 or +91-91234-56789"})
+        d = Listing.objects.get(pk=draft_id)
+        self.assertEqual(d.description, "Mint condition, call [number hidden] or [number hidden]")
+        self.assertEqual(d.text_source, "edited")
+        sent = post.call_args[1]["json"]["event"]
+        self.assertNotIn("98765", str(sent))
+        self.assertNotIn("91234", str(sent))
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_phone_scrubbed_from_any_answer_text_but_specs_kept(self, post):
+        post.return_value = ai_reply()
+        draft_id = self.new_draft()
+        self.step(draft_id=draft_id, event={"type": "answer", "text": "128GB, ₹38000, my no 09876543210"})
+        self.assertEqual(post.call_args[1]["json"]["event"]["text"], "128GB, ₹38000, my no [number hidden]")
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_ad_text_block_is_stored(self, post):
+        post.return_value = ai_reply({"node": "preview", "fields": {}}, ad_text={
+            "ai_title": "iPhone 13, 128GB", "ai_description": "Clean phone.", "text_source": "ai",
+            "publish_title": "iPhone 13, 128GB", "publish_description": "Clean phone."})
+        draft_id = self.new_draft(title="iPhone 13")
+        r = self.step(draft_id=draft_id, event={"type": "use_ai_text"})
+        d = Listing.objects.get(pk=draft_id)
+        self.assertEqual((d.ai_title, d.text_source, d.title), ("iPhone 13, 128GB", "ai", "iPhone 13"))
+        self.assertEqual(r.data["ad_text"]["publish_title"], "iPhone 13, 128GB")
+
+    def ai_draft(self):
+        draft_id = self.new_draft()
+        self.complete(draft_id)
+        Listing.objects.filter(pk=draft_id).update(agent_state={"node": "preview"})
+        return draft_id
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_publish_uses_graph_publish_text(self, post):
+        post.return_value = ai_reply({"node": "done"}, actions=["publish_draft"], ad_text={
+            "publish_title": "iPhone 13 in good condition", "publish_description": "₹38,000 in Pune."})
+        draft_id = self.ai_draft()
+        self.assertEqual(self.client.post(f"/api/listings/drafts/{draft_id}/publish/").status_code, 200)
+        d = Listing.objects.get(pk=draft_id)
+        self.assertEqual((d.title, d.description), ("iPhone 13 in good condition", "₹38,000 in Pune."))
+        self.assertEqual(d.original_title, "iPhone 13")
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_publish_text_with_invented_number_falls_back(self, post):
+        post.return_value = ai_reply({"node": "done"}, actions=["publish_draft"], ad_text={
+            "publish_title": "iPhone 13 256GB", "publish_description": "1 year warranty"})
+        draft_id = self.ai_draft()
+        self.client.post(f"/api/listings/drafts/{draft_id}/publish/")
+        d = Listing.objects.get(pk=draft_id)
+        self.assertEqual((d.title, d.text_source, d.status), ("iPhone 13", "original", "published"))

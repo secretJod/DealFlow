@@ -7,6 +7,7 @@ proxies each step. Phone and WhatsApp numbers never reach the AI.
 """
 import logging
 import os
+import re
 import uuid
 
 import requests
@@ -48,13 +49,14 @@ class DraftSerializer(SellerFieldsMixin, serializers.ModelSerializer):
                   "status", "research_attempts", "has_phone", "has_whatsapp", "has_contact",
                   "missing_for_publish", "created_at",
                   "ai_title", "ai_description", "text_source", "original_title", "original_description")
-        # ai_* are written by the AI step proxy only; the seller picks text_source.
+        # ai_* and text_source are written by the AI step proxy only: the preview buttons are
+        # graph events (use_ai_text / keep_original / edit / rewrite), one write path.
         read_only_fields = ("research_attempts", "created_at", "original_title", "original_description")
 
     def __init__(self, *args, ai_writer=False, **kwargs):
         super().__init__(*args, **kwargs)
         if not ai_writer:
-            for name in ("ai_title", "ai_description"):
+            for name in ("ai_title", "ai_description", "text_source"):
                 self.fields[name].read_only = True
 
     def validate(self, attrs):
@@ -129,18 +131,25 @@ class DraftPublishView(APIView):
             if isinstance(ai.get("state"), dict):
                 draft.agent_state = scrub(ai["state"])
                 draft.save(update_fields=["agent_state"])
+            ad_text = ai.get("ad_text") if isinstance(ai.get("ad_text"), dict) else {}
             if not has_action(ai, "publish_draft"):
                 return Response({"reply": ai.get("reply"), "ui": ai.get("ui"), "actions": ai.get("actions") or [],
                                  "error": {"code": "not_ready", "message": "The assistant needs something first.",
                                            "request_id": request_id}},
                                 status=status.HTTP_409_CONFLICT)
 
+        else:
+            ad_text = {}
+
         with transaction.atomic():
             draft = get_object_or_404(owner_drafts(request.user).select_for_update(), pk=pk)
             missing = missing_for_publish(draft)  # re-check: fields may have changed meanwhile
             if missing:
                 return self._incomplete(missing)
-            apply_chosen_text(draft)
+            if ad_text.get("publish_title"):
+                apply_publish_text(draft, ad_text)
+            else:
+                apply_chosen_text(draft)
             draft.status = Listing.Status.PUBLISHED
             draft.save()
         return Response(ListingSerializer(draft, context={"request": request}).data, status=status.HTTP_200_OK)
@@ -148,6 +157,22 @@ class DraftPublishView(APIView):
     def _incomplete(self, missing):
         return Response({"error": {"code": "incomplete", "message": "Fill in the missing details first.",
                                    "missing": missing}}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def apply_publish_text(draft, ad_text):
+    """AI-assisted draft: the graph says which text to publish (use_ai_text / keep_original /
+    edited). Re-checked for invented numbers; the seller's text is kept in original_*."""
+    title = str(ad_text.get("publish_title") or "").strip()[:200]
+    description = str(ad_text.get("publish_description") or "").strip()
+    if not title or (title, description) == (draft.title, draft.description):
+        return
+    invented = invented_numbers(draft, title, description)
+    if invented:
+        logger.warning("draft %s: publish text adds numbers %s; using the seller's text", draft.pk, sorted(invented))
+        draft.text_source = Listing.TextSource.ORIGINAL
+        return
+    draft.original_title, draft.original_description = draft.title, draft.description
+    draft.title, draft.description = title, scrub_phone_text(description or draft.description)
 
 
 def apply_chosen_text(draft):
@@ -227,6 +252,15 @@ def state_for_ai(draft):
     return state
 
 
+_PHONE_IN_TEXT = re.compile(r"(?<!\d)(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)")
+PHONE_PLACEHOLDER = "[number hidden]"
+
+
+def scrub_phone_text(text):
+    """Hide Indian mobile numbers in free text (contact privacy, ADR 0003 §6)."""
+    return _PHONE_IN_TEXT.sub(PHONE_PLACEHOLDER, text) if isinstance(text, str) else text
+
+
 def _no_numbers(d):
     # Booleans are fine (e.g. contact_saved{phone: true}); actual numbers are not.
     return {k: v for k, v in d.items() if k not in PRIVATE_KEYS or isinstance(v, bool)}
@@ -288,7 +322,8 @@ class SellerStepView(APIView):
         if not isinstance(event, dict) or not isinstance(event.get("type"), str):
             return Response({"error": {"code": "bad_request", "message": "event {type, ...} is required"}},
                             status=status.HTTP_400_BAD_REQUEST)
-        event = _no_numbers(event)
+        event = {k: scrub_phone_text(v) for k, v in _no_numbers(event).items()}
+        edit = self._edit_from_event(event)
         draft_id = request.data.get("draft_id")
         if draft_id in (None, ""):
             draft = Listing.objects.create(owner=request.user, status=Listing.Status.DRAFT)
@@ -299,6 +334,10 @@ class SellerStepView(APIView):
                 return Response({"error": {"code": "not_found", "message": "Draft not found."}},
                                 status=status.HTTP_404_NOT_FOUND)
 
+        if edit:  # the seller's own edit: stored (number-scrubbed) before the graph sees it
+            setattr(draft, edit[0], edit[1])
+            draft.text_source = Listing.TextSource.EDITED
+            draft.save(update_fields=[edit[0], "text_source"])
         request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
         consumed = 0
         # Only an explicit research event takes an attempt. A retry may first ask
@@ -338,15 +377,29 @@ class SellerStepView(APIView):
             "proposal": ai.get("proposal"),
             "actions": ai.get("actions") or [],
             "ui": ai.get("ui"),
+            "ad_text": ai.get("ad_text"),
             "usage": ai.get("usage"),
             "request_id": ai.get("request_id") or request_id,
             "draft": DraftSerializer(draft, context={"request": request}).data,
         })
 
+    @staticmethod
+    def _edit_from_event(event):
+        if event.get("type") != "edit" or event.get("field") not in ("title", "description"):
+            return None
+        text = event.get("text")
+        if not isinstance(text, str) or not text.strip():
+            return None
+        limit = Listing._meta.get_field(event["field"]).max_length
+        return event["field"], text.strip()[:limit] if limit else text.strip()
+
     def _save_state(self, draft, ai):
         """Save the AI's state and copy its fields onto real columns so publish validates them."""
         new_state = scrub(ai.get("state"))
         self._apply_ai_fields(draft, new_state.get("fields") or {})
+        ad_text = ai.get("ad_text") if isinstance(ai.get("ad_text"), dict) else {}
+        self._apply_ai_fields(draft, {k: ad_text[k] for k in ("ai_title", "ai_description", "text_source")
+                                      if k in ad_text})
         draft.agent_state = new_state
         draft.save()
 
