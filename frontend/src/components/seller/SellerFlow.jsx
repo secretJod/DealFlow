@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { errorMessage } from "../../api/listings";
-import { formatPhone, publishListing } from "../../api/seller";
+import { MAX_REWRITES, formatPhone, publishListing, writeAd } from "../../api/seller";
 import { BUILD_STEPS } from "./steps";
 import { formatPrice } from "../../lib/format";
 import { cn } from "../../lib/cn";
@@ -34,6 +34,9 @@ function SellerFlow({ steps = BUILD_STEPS, initialDraft = {}, intro, onExit }) {
   const [publishing, setPublishing] = useState(false);
   const [published, setPublished] = useState(null);
   const [selfPrice, setSelfPrice] = useState(false);
+  const [ai, setAi] = useState(null); // { ai_title, ai_description } from the write_ad node
+  const [writing, setWriting] = useState(false);
+  const [rewrites, setRewrites] = useState(0);
   const endRef = useRef(null);
   const inputRef = useRef(null);
   const fileRef = useRef(null);
@@ -83,7 +86,43 @@ function SellerFlow({ steps = BUILD_STEPS, initialDraft = {}, intro, onExit }) {
   const editFrom = (key) => {
     const i = active.findIndex((s) => s.key === key);
     setLog((l) => [...l, { role: "bot", text: "No problem. Let's change it." }]);
+    // Changed facts → the AI text must be rewritten from the new answers.
+    setAi(null); setRewrites(0);
+    setDraft((d) => {
+      // eslint-disable-next-line no-unused-vars
+      const { original_title, original_description, ai_title, ai_description, text_source, ...rest } = d;
+      return { ...rest, title: original_title ?? d.title, description: original_description ?? d.description };
+    });
     setIdx(i >= 0 ? i : 0);
+  };
+
+  // write_ad: once every question is answered, ask the AI to polish the text (both paths).
+  const askWriter = async (variant) => {
+    setWriting(true);
+    const result = await writeAd(draft, variant);
+    setWriting(false);
+    setAi(result);
+    if (!result) setLog((l) => [...l, { role: "bot", text: "I couldn't polish the text this time, so your ad uses your own words." }]);
+  };
+  useEffect(() => {
+    if (done && !ai && !writing && !draft.text_source && !published) askWriter(1);
+  }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const chooseText = (source, edited) => {
+    setDraft((d) => {
+      const original = { original_title: d.original_title ?? d.title, original_description: d.original_description ?? d.description ?? "" };
+      const base = { ...d, ...original, ai_title: ai?.ai_title, ai_description: ai?.ai_description, text_source: source };
+      if (source === "ai") return { ...base, title: ai.ai_title, description: ai.ai_description };
+      if (source === "edited") return { ...base, title: edited.title, description: edited.description };
+      return { ...base, title: original.original_title, description: original.original_description };
+    });
+    setLog((l) => [...l, { role: "user", text: { ai: "Use AI text", edited: "Edited the text", original: "Keep original" }[source] }]);
+  };
+  const rewrite = () => {
+    if (rewrites >= MAX_REWRITES) return;
+    setRewrites((n) => n + 1);
+    setLog((l) => [...l, { role: "user", text: "Rewrite" }]);
+    askWriter(rewrites + 2);
   };
 
   const publish = async () => {
@@ -125,8 +164,9 @@ function SellerFlow({ steps = BUILD_STEPS, initialDraft = {}, intro, onExit }) {
         {!interlude && current && <div className="max-w-[85%] rounded-2xl bg-surface-2 px-4 py-2.5 text-sm text-fg">{current.ask}</div>}
         {!interlude && done && (
           <>
-            {!published && <div className="max-w-[85%] rounded-2xl bg-surface-2 px-4 py-2.5 text-sm text-fg">Here's your ad. Check it, then click <strong>Publish</strong> when you're happy.</div>}
-            <AdPreviewCard draft={draft} imageUrl={imageUrl} onPublish={publish} onEdit={() => editFrom("title")} publishing={publishing} published={Boolean(published)} />
+            {!published && <div className="max-w-[85%] rounded-2xl bg-surface-2 px-4 py-2.5 text-sm text-fg">Here's your ad. {ai && !draft.text_source ? <>I've written your ad from your answers. Pick <strong>Use AI text</strong>, edit it, keep your original, or ask for a rewrite.</> : <>Check it, then click <strong>Publish</strong> when you're happy.</>}</div>}
+            <AdPreviewCard draft={draft} imageUrl={imageUrl} ai={ai} writing={writing} rewritesLeft={MAX_REWRITES - rewrites}
+              onChooseText={chooseText} onRewrite={rewrite} onPublish={publish} onEdit={() => editFrom("title")} publishing={publishing} published={Boolean(published)} />
             {published && (
               <div className="flex gap-2">
                 <button type="button" onClick={() => navigate(`/listings/${published.id}`)} className="rounded-full bg-brand-600 px-4 py-2 text-sm font-semibold text-white">View listing</button>
