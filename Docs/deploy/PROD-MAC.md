@@ -137,7 +137,7 @@ sudo ~/prod/bin/setup.sh files
 ```
 cp deploy/env.production.example deploy/.env.production    # git-ignored
 # fill in DJANGO_SECRET_KEY, POSTGRES_PASSWORD, GROQ_API_KEY, TAVILY_API_KEY,
-# INTERNAL_API_TOKEN, CLOUDINARY_* (optional); the variables are prefilled
+# INTERNAL_API_TOKEN, CLOUDINARY_* (optional); variables: GOOGLE_CLIENT_ID = VITE_GOOGLE_CLIENT_ID
 scripts/push-prod-env.sh
 ```
 
@@ -155,6 +155,19 @@ prodctl status                                       # [dealflow] runner online,
 Merge only after the runner exists. CI runs on `main`, then Deploy: guard → policy → build → health → live (or rollback).
 
 Check: `curl https://dealflow.karanupadhyay1220.workers.dev/api/health/` returns `{"status":"ok",...}`.
+
+## Google Sign-In in production (#150, ADR 0004)
+
+- **Settings:** `GOOGLE_CLIENT_ID` goes to Django (`backend.env`, used for the `aud` check). `VITE_GOOGLE_CLIENT_ID` is a build arg of the gateway image, baked into the React bundle. Both are `[variables]` in `deploy/.env.production` with the **same value**; deploy.yml warns if they differ or are empty. The client id is public; it is not a secret.
+- **Changing the client id** needs a new gateway image. Deploys skip the build when `dealflow-gateway:<sha>` already exists, so push a commit, or delete that image on prod-mac and redeploy.
+- **Google Cloud console** (OAuth client, type "Web application"): Authorized JavaScript origins = `https://dealflow.karanupadhyay1220.workers.dev` and `http://localhost:5173` (dev). No redirect URI is needed for the GIS button flow.
+- **Refresh cookie behind the tunnel:**
+  - The browser only ever talks to the workers.dev origin, so the cookie is first-party (`SameSite=Lax`, `Path=/api/auth/`, `HttpOnly`, `Secure`).
+  - `APP_DEALFLOW_HOST_HEADER` makes Django see Host = the workers.dev host, which is in ALLOWED_HOSTS.
+  - nginx always sends `X-Forwarded-Proto: https` (prod Django trusts it through `SECURE_PROXY_SSL_HEADER`), so `request.is_secure()` is true and Secure cookies are set. Verified through the gateway: the `csrftoken` cookie came back `Secure`.
+  - nginx passes `Set-Cookie` through unchanged.
+  - The SPA document is served with `Cross-Origin-Opener-Policy: same-origin-allow-popups` so the Google popup can return the credential.
+  - The frontend calls `/api/...` on the same origin, so no CORS preflight or credentials setup is needed in production.
 
 ## PORTS.md: slot 3 row to paste
 

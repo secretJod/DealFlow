@@ -26,7 +26,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/opt/venv/bin:$PATH" \
 COPY --from=build /opt/venv /opt/venv
 COPY --from=build /opt/models /opt/models
 WORKDIR /app
-COPY *.py ./
+COPY . ./
 RUN useradd --uid 10001 --create-home app
 USER app
 EXPOSE 5001

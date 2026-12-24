@@ -33,6 +33,8 @@ services:
     build:
       context: .
       dockerfile: deploy/gateway.Dockerfile
+      args:
+        VITE_GOOGLE_CLIENT_ID: "${VITE_GOOGLE_CLIENT_ID:-}"   # from root.env (deploy.yml)
     image: "dealflow-gateway:${GIT_SHA:?GIT_SHA must be set}"
     restart: unless-stopped
     mem_limit: 64m
@@ -124,6 +126,10 @@ services:
       PORT: "5001"
       DJANGO_URL: http://backend:8000
       OMP_NUM_THREADS: "2"           # ONNX Runtime: 2 threads is plenty for single-query embeddings
+      # Seller assistant (LangGraph, #133): checkpoints in schema `langgraph` of the stack's own
+      # Postgres (created at boot, idempotent). Pool of 4; db allows 30 connections.
+      SELLER_CHECKPOINT_DB_URL: "postgres://dealflow:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/dealflow_db"
+      SELLER_CHECKPOINT_POOL: "4"
     ports: !reset []
     volumes: !reset []               # models are baked into the image
     healthcheck:
@@ -132,7 +138,9 @@ services:
       timeout: 8s
       retries: 4
       start_period: 60s
-    networks: [app]
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [app, data]
     logging: *logging
 
   # ------------------------------------------------------------------ Postgres + pgvector (small)
