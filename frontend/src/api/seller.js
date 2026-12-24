@@ -58,7 +58,7 @@ async function mockResearch(draft, attempt) {
     ],
     sources: [
       { title: `3 similar listings on DealFlow`, url: `/?q=${encodeURIComponent(draft.title || "")}`, kind: "dealflow" },
-      { title: `Web results: ${draft.title || "this item"}`, url: `https://search.brave.com/search?q=${q}`, kind: "web" },
+      { title: `Web results: ${draft.title || "this item"}`, url: `https://www.google.com/search?q=${q}`, kind: "web" /* mock only; real sources come from Tavily via the research node */ },
     ],
     attempt,
     attempts_left: MAX_RESEARCH_ATTEMPTS - attempt,
@@ -223,7 +223,7 @@ export const contactFlags = (listing) => ({
 export async function revealContact(listingId) {
   if (USE_MOCK) {
     await new Promise((r) => setTimeout(r, 500));
-    return { phone: "+91 98765 43210", whatsapp: "+919876543210", _mock: true };
+    return { phone: "+919876543210", whatsapp: "+919876543210", whatsapp_url: "https://wa.me/919876543210", _mock: true };
   }
   const { data } = await api.get(`/api/listings/${listingId}/contact/`, { headers: authHeaders() });
   return data;
