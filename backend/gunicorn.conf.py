@@ -2,7 +2,6 @@
 
 Run: gunicorn -c gunicorn.conf.py src.core.wsgi:application
 """
-import multiprocessing
 import os
 
 bind = f"0.0.0.0:{os.getenv('PORT', '8000')}"

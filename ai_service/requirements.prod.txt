@@ -9,3 +9,8 @@ python-dotenv
 requests
 semantic-router
 fastembed
+# Seller assistant: LangGraph + Postgres checkpointer (client decision, ADR 0003)
+langgraph
+langgraph-checkpoint-postgres
+psycopg[binary]
+psycopg-pool
