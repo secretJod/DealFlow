@@ -18,7 +18,7 @@ Password login and register are **removed** (`/api/token/`, `/api/token/refresh/
 
 **Verification:**
 - `google.oauth2.id_token.verify_oauth2_token(credential, Request(), GOOGLE_CLIENT_ID)` checks the signature, `exp` and `aud`. We also re-check `iss` ∈ {accounts.google.com, https://accounts.google.com} and `aud`, and require `email_verified is True`.
-- The user is found by verified email, case-insensitively, which links an existing account. Otherwise a new user is created with an unusable password.
+- The user is found by verified email, case-insensitively, which links an existing account. Otherwise a new user is created with an unusable password. Linking an existing **non-staff** account disables its old password; staff keep it for `/admin/`. Clock skew allowed: 10 s.
 
 **Tokens:**
 - Access: 15 min, kept **in memory** by the frontend and sent as `Authorization: Bearer`.
@@ -27,7 +27,9 @@ Password login and register are **removed** (`/api/token/`, `/api/token/refresh/
 
 **Throttles:** `AUTH_GOOGLE_RATE` (default 10/min) on google; `AUTH_REFRESH_RATE` (30/min) on refresh and logout.
 
-**CORS/CSRF:** `CORS_ALLOW_CREDENTIALS=True` only for `PUBLIC_ORIGIN` (+ `CORS_ALLOWED_ORIGINS`), plus `localhost:5173` in DEBUG. Production is same-origin. The frontend must send `withCredentials: true` to `/api/auth/*`.
+**CORS/CSRF:** `CORS_ALLOW_CREDENTIALS=True` only for `PUBLIC_ORIGIN` (+ `CORS_ALLOWED_ORIGINS`), plus `localhost:5173`/`4173` in DEBUG. Production is same-origin.
+
+**Origin check (CSRF):** `/api/auth/refresh/` and `/api/auth/logout/` return 403 `bad_origin` unless `Origin` (or else the scheme+host of `Referer`) is in `CORS_ALLOWED_ORIGINS`. Requests with neither header are refused. The frontend must send `withCredentials: true` to `/api/auth/*`.
 
 **Env:** `GOOGLE_CLIENT_ID` (public; empty = sign-in returns 401, no boot failure) and `PUBLIC_ORIGIN`.
 

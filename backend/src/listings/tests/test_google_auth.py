@@ -19,10 +19,14 @@ def claims(**kw):
     return base
 
 
-@override_settings(GOOGLE_CLIENT_ID=CLIENT_ID)
+ORIGIN = "http://localhost:5173"
+
+
+@override_settings(GOOGLE_CLIENT_ID=CLIENT_ID, CORS_ALLOWED_ORIGINS=[ORIGIN])
 class GoogleAuthTests(APITestCase):
     def setUp(self):
         cache.clear()  # throttles
+        self.client.defaults["HTTP_ORIGIN"] = ORIGIN  # a browser on our own site
 
     def sign_in(self, verify_result=None, side_effect=None):
         with mock.patch(VERIFY, return_value=verify_result, side_effect=side_effect) as v:
@@ -146,6 +150,29 @@ class GoogleAuthTests(APITestCase):
         self.assertEqual(out.cookies[REFRESH_COOKIE].value, "")
         self.client.cookies[REFRESH_COOKIE] = token
         self.assertEqual(self.client.post("/api/auth/refresh/").status_code, 401)
+
+    def test_foreign_origin_cannot_refresh_or_logout(self):
+        r, _ = self.sign_in(claims())
+        for url in ("/api/auth/refresh/", "/api/auth/logout/"):
+            bad = self.client.post(url, HTTP_ORIGIN="https://evil.example")
+            self.assertEqual(bad.status_code, 403, url)
+            self.assertEqual(bad.data["error"]["code"], "bad_origin")
+        self.assertEqual(self.client.post("/api/auth/refresh/").status_code, 200)  # session untouched
+
+    def test_missing_origin_rejected_referer_fallback_allowed(self):
+        self.sign_in(claims())
+        del self.client.defaults["HTTP_ORIGIN"]
+        self.assertEqual(self.client.post("/api/auth/refresh/").status_code, 403)
+        ok = self.client.post("/api/auth/refresh/", HTTP_REFERER=f"{ORIGIN}/sell?x=1")
+        self.assertEqual(ok.status_code, 200)
+
+    def test_linking_disables_old_password_for_non_staff_only(self):
+        User.objects.create_user("asha_old", email="asha@example.com", password="x-Strong-pass-1")
+        self.sign_in(claims())
+        self.assertFalse(User.objects.get(username="asha_old").has_usable_password())
+        User.objects.create_user("boss", email="boss@example.com", password="x-Strong-pass-1", is_staff=True)
+        self.sign_in(claims(email="boss@example.com"))
+        self.assertTrue(User.objects.get(username="boss").has_usable_password())  # admin login kept
 
     def test_logout_without_cookie_is_fine(self):
         self.assertEqual(self.client.post("/api/auth/logout/").status_code, 204)

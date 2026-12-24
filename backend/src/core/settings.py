@@ -34,7 +34,8 @@ if not SECRET_KEY:
 _DEV_HOSTS = ['localhost', '127.0.0.1']
 ALLOWED_HOSTS = env_list('DJANGO_ALLOWED_HOSTS') + (_DEV_HOSTS if DEBUG else [])
 
-_DEV_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173']
+_DEV_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173',
+                'http://localhost:4173', 'http://127.0.0.1:4173']  # Vite dev + preview
 # The refresh cookie needs credentialed CORS: only our own site (PUBLIC_ORIGIN) and,
 # in DEBUG, the Vite dev server (ADR 0004).
 PUBLIC_ORIGIN = os.environ.get('PUBLIC_ORIGIN', '').rstrip('/')

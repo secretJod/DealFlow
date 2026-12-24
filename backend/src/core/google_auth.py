@@ -9,6 +9,7 @@ The refresh token is only ever an httpOnly cookie scoped to /api/auth/, so page
 JavaScript can never read it. Refresh rotates it and blacklists the old one.
 """
 import logging
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -52,7 +53,8 @@ def verify_google_credential(credential):
     """Return Google's verified claims, or raise ValueError. Network: Google's public certs."""
     if not settings.GOOGLE_CLIENT_ID:
         raise ValueError("GOOGLE_CLIENT_ID is not configured")
-    info = id_token.verify_oauth2_token(credential, google_requests.Request(), settings.GOOGLE_CLIENT_ID)
+    info = id_token.verify_oauth2_token(credential, google_requests.Request(), settings.GOOGLE_CLIENT_ID,
+                                        clock_skew_in_seconds=10)
     if info.get("iss") not in GOOGLE_ISSUERS:
         raise ValueError("wrong issuer")
     if info.get("aud") != settings.GOOGLE_CLIENT_ID:  # belt and braces; the library checks too
@@ -75,6 +77,10 @@ def user_for_google(info):
     with transaction.atomic():
         user = User.objects.select_for_update().filter(email__iexact=email).order_by("id").first()
         if user:
+            if not user.is_staff and user.has_usable_password():
+                # Google is the only login now; an old password must not stay usable.
+                user.set_unusable_password()
+                user.save(update_fields=["password"])
             return user, False
         for _ in range(3):  # a concurrent sign-up could take the username
             try:
@@ -106,6 +112,29 @@ def set_refresh_cookie(response, refresh):
 def clear_refresh_cookie(response):
     response.delete_cookie(REFRESH_COOKIE, path=REFRESH_COOKIE_PATH, samesite="Lax")
     return response
+
+
+def request_origin(request):
+    """Origin header, else scheme+host of Referer, else None."""
+    origin = request.headers.get("Origin")
+    if origin and origin != "null":
+        return origin.rstrip("/")
+    referer = request.headers.get("Referer")
+    if referer:
+        parts = urlsplit(referer)
+        if parts.scheme and parts.netloc:
+            return f"{parts.scheme}://{parts.netloc}"
+    return None
+
+
+def origin_allowed(request):
+    """CSRF defence for the cookie endpoints: only our own site may use the refresh cookie."""
+    return request_origin(request) in set(settings.CORS_ALLOWED_ORIGINS)
+
+
+def _bad_origin():
+    return Response({"error": {"code": "bad_origin", "message": "Request not allowed from this site."}},
+                    status=status.HTTP_403_FORBIDDEN)
 
 
 def _error(code, message, http_status):
@@ -147,6 +176,8 @@ class CookieRefreshView(APIView):
     throttle_classes = (RefreshThrottle,)
 
     def post(self, request):
+        if not origin_allowed(request):
+            return _bad_origin()
         raw = request.COOKIES.get(REFRESH_COOKIE)
         if not raw:
             return _error("no_session", "Not signed in.", status.HTTP_401_UNAUTHORIZED)
@@ -171,6 +202,8 @@ class LogoutView(APIView):
     throttle_classes = (RefreshThrottle,)
 
     def post(self, request):
+        if not origin_allowed(request):
+            return _bad_origin()
         raw = request.COOKIES.get(REFRESH_COOKIE)
         if raw:
             try:
