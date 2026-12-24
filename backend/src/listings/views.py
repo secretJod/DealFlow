@@ -145,33 +145,7 @@ class AIChatView(APIView):
             "price_estimate": ai.get("price_estimate"),
         })
 
-# --- Rest of the views (Register, ListCreate, Detail, Profile) stay the same ---
-# (Keeping them for file completeness)
-from django.core.exceptions import ValidationError as DjangoValidationError  # noqa: E402
-from django.core.validators import validate_email  # noqa: E402
-
-
-class RegisterView(generics.CreateAPIView):
-    queryset = User.objects.all()
-    permission_classes = (permissions.AllowAny,)
-    def post(self, request, *args, **kwargs):
-        username = request.data.get('username')
-        password = request.data.get('password')
-        if not username or not password:
-            return Response({"error": "Username and password required"}, status=status.HTTP_400_BAD_REQUEST)
-        # Optional email (#104): lets buyers contact new sellers.
-        email = (request.data.get('email') or '').strip()
-        if email:
-            try:
-                validate_email(email)
-            except DjangoValidationError:
-                return Response({"error": "Enter a valid email address."}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            user = User.objects.create_user(username=username, password=password, email=email)
-            return Response({"message": "User created successfully"}, status=status.HTTP_201_CREATED)
-        except IntegrityError:
-            return Response({"error": "This username is already taken."}, status=status.HTTP_400_BAD_REQUEST)
-
+# Password register/login removed: Google Sign-In only (ADR 0004, src/core/google_auth.py).
 class ListingListCreateAPIView(generics.ListCreateAPIView):
     queryset = Listing.objects.filter(status=Listing.Status.PUBLISHED)  # #118
     serializer_class = ListingSerializer

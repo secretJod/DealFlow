@@ -10,6 +10,8 @@ certifi==2026.1.4
     # via
     #   cloudinary
     #   requests
+cffi==2.1.1 ; platform_python_implementation != 'PyPy'
+    # via cryptography
 charset-normalizer==3.4.4
     # via requests
 click==8.5.1
@@ -22,6 +24,8 @@ colorama==0.4.6 ; sys_platform == 'win32'
     # via
     #   loguru
     #   tqdm
+cryptography==51.0.1
+    # via google-auth
 dj-database-url==3.1.0
     # via backend
 django==6.0.2
@@ -49,6 +53,8 @@ flatbuffers==26.12.11
     # via onnxruntime
 fsspec==2026.9.0
     # via huggingface-hub
+google-auth==2.63.7
+    # via backend
 gunicorn==25.1.0
     # via backend
 h11==0.16.0 ; sys_platform != 'emscripten'
@@ -97,6 +103,12 @@ psycopg2-binary==2.9.11
     # via backend
 py-rust-stemmers==0.1.8
     # via fastembed
+pyasn1==0.6.5
+    # via pyasn1-modules
+pyasn1-modules==0.4.2
+    # via google-auth
+pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+    # via cffi
 pyjwt==2.11.0
     # via djangorestframework-simplejwt
 pyyaml==6.0.5

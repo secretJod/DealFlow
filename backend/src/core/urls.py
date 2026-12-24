@@ -14,38 +14,26 @@ Including another URLconf
     1. Import the include() function: from django.urls import include, path
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
-from src.listings.views import RegisterView
 from src.core.health import HealthView
 from django.contrib import admin
 from django.urls import path
 from django.urls import path , include
 from django.conf import settings
 from django.conf.urls.static import static
-from rest_framework_simplejwt.views import(
-    TokenObtainPairView,
-    TokenRefreshView,
-)
+from src.core.google_auth import CookieRefreshView, GoogleLoginView, LogoutView
 
 
-# Auth endpoints with rate limits + password validation (#78). Listed first so
-# they win over the plain views below (first match wins).
-from src.core.auth_views import (  # noqa: E402
-    SecureRegisterView, ThrottledTokenObtainPairView, ThrottledTokenRefreshView,
-)
 
-_hardened_auth = [
-    path('api/token/', ThrottledTokenObtainPairView.as_view(), name='token_obtain_pair'),
-    path('api/token/refresh/', ThrottledTokenRefreshView.as_view(), name='token_refresh'),
-    path('api/register/', SecureRegisterView.as_view(), name='auth_register'),
-]
-
-urlpatterns = _hardened_auth + [
+urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/',include('src.listings.urls')),
     path('api/', include('src.conversations.urls')),
-    path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
-    path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
-    path('api/register/', RegisterView.as_view(), name='auth_register'),    
+    # Google Sign-In only (client decision 2026-12-24, ADR 0004). /api/token/ and
+    # /api/register/ are gone (also #78's throttled versions); Django admin keeps its
+    # own staff password login. The Google/refresh/logout views carry their own throttles.
+    path('api/auth/google/', GoogleLoginView.as_view(), name='auth_google'),
+    path('api/auth/refresh/', CookieRefreshView.as_view(), name='auth_refresh'),
+    path('api/auth/logout/', LogoutView.as_view(), name='auth_logout'),
     
 ]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 
