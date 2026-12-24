@@ -173,7 +173,7 @@ class RegisterView(generics.CreateAPIView):
             return Response({"error": "This username is already taken."}, status=status.HTTP_400_BAD_REQUEST)
 
 class ListingListCreateAPIView(generics.ListCreateAPIView):
-    queryset = Listing.objects.all()
+    queryset = Listing.objects.filter(status=Listing.Status.PUBLISHED)  # #118
     serializer_class = ListingSerializer
     def get_permissions(self):
         if self.request.method == 'POST':
@@ -186,7 +186,7 @@ from .permissions import IsOwnerOrReadOnly  # noqa: E402  (#82)
 
 
 class ListingDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
-    queryset = Listing.objects.all()
+    queryset = Listing.objects.filter(status=Listing.Status.PUBLISHED)  # #118
     serializer_class = ListingSerializer
     def get_permissions(self):
         if self.request.method in ['PUT', 'PATCH', 'DELETE']:
