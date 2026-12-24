@@ -196,6 +196,16 @@ export async function writeAd(draft, variant = 1) {
   }
 }
 
+/**
+ * Preview choices go to the LangGraph seller graph (Architect, #133): use_ai_text | keep_original | rewrite |
+ * edit{field,text}. The graph persists text_source on the draft (Backend #146). No-op in mock mode.
+ */
+export async function sendSellerEvent(draftId, event) {
+  if (USE_MOCK || !draftId) return null;
+  const { data } = await api.post("/api/seller/step", { draft_id: draftId, event }, { headers: authHeaders() });
+  return data;
+}
+
 // ── Contact reveal (Listing Detail) ───────────────────────────────────────
 /** Whether a listing exposes a phone / WhatsApp (seller consented). Missing flags → hidden. */
 export const contactFlags = (listing) => ({

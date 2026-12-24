@@ -58,7 +58,7 @@ function AdPreviewCard({ draft, imageUrl, ai, writing, rewritesLeft, onChooseTex
         <p className="pt-1 text-xs text-muted">{draft.contact_consent ? `📞 Number shown to logged-in buyers${draft.whatsapp ? " · WhatsApp" : ""}` : "Contact number hidden"}</p>
         {choosing && !writing && !editing && (
           <div className="mt-2 flex items-center justify-between rounded-lg bg-brand-50 px-3 py-2 text-xs text-brand-700 dark:bg-brand-900/30 dark:text-brand-300">
-            <span className="flex items-center gap-1"><Icon name="sparkles" size={14} /> {showOriginal ? "Your original text" : "Written by AI from your answers. No facts added."}</span>
+            <span className="flex items-center gap-1"><Icon name="sparkles" size={14} /> {showOriginal ? "Your original text" : "AI-polished, facts unchanged"}</span>
             <button type="button" onClick={() => setShowOriginal((v) => !v)} aria-pressed={showOriginal} className="font-semibold underline">{showOriginal ? "Show AI version" : "Show original"}</button>
           </div>
         )}
