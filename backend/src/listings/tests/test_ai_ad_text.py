@@ -208,3 +208,35 @@ class PreviewEventTests(DraftBase):
         self.client.post(f"/api/listings/drafts/{draft_id}/publish/")
         d = Listing.objects.get(pk=draft_id)
         self.assertEqual((d.title, d.text_source, d.status), ("iPhone 13", "original", "published"))
+
+
+@mock.patch.dict(os.environ, {"FLASK_AI_URL": "http://ai:5001", "INTERNAL_API_TOKEN": "tok"})
+class EditSurvivesStepTests(DraftBase):
+    """Regression (Architect): the graph echoes the ORIGINAL title/description in state.fields."""
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_edit_then_more_steps_then_publish_keeps_edit(self, post):
+        draft_id = self.new_draft()
+        self.complete(draft_id)  # seller's original: title "iPhone 13", description from complete()
+        Listing.objects.filter(pk=draft_id).update(description="Blue phone", agent_state={"node": "preview"})
+        original_fields = {"title": "iPhone 13", "description": "Blue phone", "price": 38000}
+        edited = "Blue iPhone 13, barely used. ₹38000 in Pune."
+        post.return_value = ai_reply({"node": "preview", "fields": {**original_fields, "text_source": "edited"}},
+                                     ad_text={"text_source": "edited", "publish_title": "iPhone 13",
+                                              "publish_description": edited})
+        self.client.post("/api/seller/step", {"draft_id": draft_id, "event": {
+            "type": "edit", "field": "description", "text": edited}}, format="json")
+        self.assertEqual(Listing.objects.get(pk=draft_id).description, edited)
+
+        # a later step (e.g. rewrite) still echoes the original wording
+        post.return_value = ai_reply({"node": "preview", "fields": original_fields})
+        self.client.post("/api/seller/step", {"draft_id": draft_id, "event": {"type": "rewrite"}}, format="json")
+        d = Listing.objects.get(pk=draft_id)
+        self.assertEqual((d.description, d.text_source), (edited, "edited"))
+
+        post.return_value = ai_reply({"node": "done"}, actions=["publish_draft"], ad_text={
+            "text_source": "edited", "publish_title": "iPhone 13", "publish_description": edited})
+        self.assertEqual(self.client.post(f"/api/listings/drafts/{draft_id}/publish/").status_code, 200)
+        d = Listing.objects.get(pk=draft_id)
+        self.assertEqual((d.description, d.status), (edited, "published"))
+        self.assertEqual(d.original_description, "Blue phone")  # seller's first wording kept

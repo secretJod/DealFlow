@@ -335,9 +335,11 @@ class SellerStepView(APIView):
                                 status=status.HTTP_404_NOT_FOUND)
 
         if edit:  # the seller's own edit: stored (number-scrubbed) before the graph sees it
+            if not (draft.original_title or draft.original_description):  # keep the first wording
+                draft.original_title, draft.original_description = draft.title, draft.description
             setattr(draft, edit[0], edit[1])
             draft.text_source = Listing.TextSource.EDITED
-            draft.save(update_fields=[edit[0], "text_source"])
+            draft.save(update_fields=[edit[0], "text_source", "original_title", "original_description"])
         request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
         consumed = 0
         # Only an explicit research event takes an attempt. A retry may first ask
@@ -396,10 +398,16 @@ class SellerStepView(APIView):
     def _save_state(self, draft, ai):
         """Save the AI's state and copy its fields onto real columns so publish validates them."""
         new_state = scrub(ai.get("state"))
-        self._apply_ai_fields(draft, new_state.get("fields") or {})
+        fields = dict(new_state.get("fields") or {})
         ad_text = ai.get("ad_text") if isinstance(ai.get("ad_text"), dict) else {}
-        self._apply_ai_fields(draft, {k: ad_text[k] for k in ("ai_title", "ai_description", "text_source")
-                                      if k in ad_text})
+        fields.update({k: ad_text[k] for k in ("ai_title", "ai_description", "text_source") if k in ad_text})
+        # The graph keeps the seller's ORIGINAL wording in fields.title/description; an
+        # edit lives in its edited_text. Once the seller has edited, never copy those
+        # back over the edited columns (Architect review of #146).
+        if Listing.TextSource.EDITED in (fields.get("text_source"), draft.text_source):
+            fields.pop("title", None)
+            fields.pop("description", None)
+        self._apply_ai_fields(draft, fields)
         draft.agent_state = new_state
         draft.save()
 
