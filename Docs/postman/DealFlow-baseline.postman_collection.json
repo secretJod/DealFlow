@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "DealFlow API — baseline (main @ 94da315)",
-    "description": "Every current endpoint, captured for Phase 0 issue #11. Run top to bottom: Register → Login saves tokens → Create saves listingId. See Docs/api/README.md.",
+    "description": "Every current endpoint, captured for Phase 0 issue #11. Run top to bottom: Register → Login saves tokens → Create saves listingId. See Docs/api/README.md.\n\nAuth v2 (ADR 0004, 2026-12-24): Google Sign-In only; register/token removed.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -10,15 +10,7 @@
       "value": "http://127.0.0.1:8000"
     },
     {
-      "key": "password",
-      "value": "postman-pass-123"
-    },
-    {
       "key": "accessToken",
-      "value": ""
-    },
-    {
-      "key": "refreshToken",
       "value": ""
     },
     {
@@ -28,25 +20,20 @@
     {
       "key": "aiUrl",
       "value": "http://127.0.0.1:5001"
-    }
-  ],
-  "event": [
+    },
     {
-      "listen": "prerequest",
-      "script": {
-        "type": "text/javascript",
-        "exec": [
-          "if (!pm.collectionVariables.get('runUser')) pm.collectionVariables.set('runUser', 'postman_' + Date.now());"
-        ]
-      }
+      "key": "googleIdToken",
+      "value": ""
     }
   ],
+  "event": [],
   "item": [
     {
-      "name": "Auth",
+      "name": "Auth (Google)",
+      "description": "ADR 0004. See Docs/api/auth.md. Set googleIdToken (a real Google ID token, valid ~1h) in the environment to run the happy path; the negative cases run without it.",
       "item": [
         {
-          "name": "Register",
+          "name": "Google sign-in — missing credential (400)",
           "request": {
             "method": "POST",
             "header": [
@@ -55,46 +42,14 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{baseUrl}}/api/register/",
+            "url": "{{baseUrl}}/api/auth/google/",
             "description": "",
             "auth": {
               "type": "noauth"
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"{{runUser}}\",\n  \"password\": \"{{password}}\"\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status 201', () => pm.response.to.have.status(201));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Register — duplicate username (400)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/api/register/",
-            "description": "",
-            "auth": {
-              "type": "noauth"
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"username\": \"{{runUser}}\",\n  \"password\": \"{{password}}\"\n}"
+              "raw": "{}"
             }
           },
           "event": [
@@ -110,7 +65,7 @@
           ]
         },
         {
-          "name": "Login (obtain JWT)",
+          "name": "Google sign-in — invalid token (401)",
           "request": {
             "method": "POST",
             "header": [
@@ -119,49 +74,14 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{baseUrl}}/api/token/",
+            "url": "{{baseUrl}}/api/auth/google/",
             "description": "",
             "auth": {
               "type": "noauth"
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"{{runUser}}\",\n  \"password\": \"{{password}}\"\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status 200', () => pm.response.to.have.status(200));",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set('accessToken', j.access);",
-                  "pm.collectionVariables.set('refreshToken', j.refresh);"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Login — wrong password (401)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/api/token/",
-            "description": "",
-            "auth": {
-              "type": "noauth"
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"username\": \"{{runUser}}\",\n  \"password\": \"wrong\"\n}"
+              "raw": "{\n  \"credential\": \"not-a-google-token\"\n}"
             }
           },
           "event": [
@@ -177,7 +97,39 @@
           ]
         },
         {
-          "name": "Refresh access token",
+          "name": "Refresh — no cookie (401)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/auth/refresh/",
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.cookies.jar().clear(pm.collectionVariables.get('baseUrl') || pm.environment.get('baseUrl'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Google sign-in (obtain access + refresh cookie)",
           "request": {
             "method": "POST",
             "header": [
@@ -186,14 +138,160 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{baseUrl}}/api/token/refresh/",
+            "url": "{{baseUrl}}/api/auth/google/",
             "description": "",
             "auth": {
               "type": "noauth"
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"refresh\": \"{{refreshToken}}\"\n}"
+              "raw": "{\n  \"credential\": \"{{googleIdToken}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('googleIdToken') && !pm.environment.get('googleIdToken')) { console.log('googleIdToken not set: skipping'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('body has access + user, no refresh', () => { pm.expect(j.access).to.be.a('string'); pm.expect(j.user).to.be.an('object'); pm.expect(j).to.not.have.property('refresh'); });",
+                  "const sc = pm.response.headers.filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "pm.test('refresh cookie is HttpOnly, Path=/api/auth/', () => { pm.expect(sc).to.match(/HttpOnly/i); pm.expect(sc).to.match(/Path=\\/api\\/auth\\//i); });",
+                  "pm.collectionVariables.set('accessToken', j.access);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh (rotates cookie)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/auth/refresh/",
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('googleIdToken') && !pm.environment.get('googleIdToken')) { console.log('googleIdToken not set: skipping'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('new access token', () => pm.expect(j.access).to.be.a('string'));",
+                  "pm.test('new refresh cookie set', () => pm.expect(pm.response.headers.has('Set-Cookie')).to.be.true);",
+                  "pm.collectionVariables.set('accessToken', j.access);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout (blacklist + clear cookie)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/auth/logout/",
+            "description": "Run last in a session; listings requests after this still work until the 15-min access token expires.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('googleIdToken') && !pm.environment.get('googleIdToken')) { console.log('googleIdToken not set: skipping'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200/205', () => pm.expect(pm.response.code).to.be.oneOf([200, 205]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh after logout (401)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/auth/refresh/",
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('googleIdToken') && !pm.environment.get('googleIdToken')) { console.log('googleIdToken not set: skipping'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Removed — POST /api/token/ (404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/token/",
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"x\",\n  \"password\": \"y\"\n}"
             }
           },
           "event": [
@@ -202,8 +300,39 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 200', () => pm.response.to.have.status(200));",
-                  "pm.collectionVariables.set('accessToken', pm.response.json().access);"
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Removed — POST /api/register/ (404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/register/",
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"x\",\n  \"password\": \"y\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
                 ]
               }
             }
