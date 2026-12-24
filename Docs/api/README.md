@@ -151,11 +151,11 @@ Header `X-Request-ID` (optional) is logged and echoed back in the response.
 ```
 | Status | Body |
 |---|---|
-| 200 | `{"conversation_id": "user:17", "intent": "product_search", "reply": "This Trek [listing:41] is ₹12,500 …", "listings": [{"id": 41, "title": "…", "price": "12500.00", "location": "Pune", "image_url": "…"}]}` |
+| 200 | `{"conversation_id": "user:17", "intent": "product_search", "reply": "This Trek [listing:41] is ₹12,500 …", "cited_listing_ids": [41], "listings": [{"id": 41, "title": "…", "price": "12500.00", "image_url": "…", "location": "Pune", "category": "Bikes"}], "price_estimate": null}`. `price_estimate` is `{low, mid, high, currency, n, comparable_ids, source}` for `selling_help`, otherwise `null`. `cited_listing_ids` are the valid, existing ids the reply cites, in citation order (#73). |
 | 400 | `{"error": {"code": "bad_request", …}}`: empty message |
 | 401 | not logged in (standard DRF `{"detail": …}`) |
 | 429 | rate limit exceeded (DRF `{"detail": …}`, `Retry-After` header) |
-| 502 / 503 / 504 | `{"error": {"code": "retrieval_failed" \| "ai_unavailable" \| "ai_timeout", "message": "…", "request_id": "…"}}` |
+| 502 / 503 / 504 | `{"reply": "Sorry, I'm taking longer than usual…", "error": {"code": "retrieval_failed" \| "ai_unavailable" \| "ai_timeout", "message": "…", "request_id": "…", "retryable": true}}`. Show `reply` in the chat bubble (#74). The timeout is `AI_CHAT_TIMEOUT_SECONDS` (default 25). |
 
 `reply` cites listings as `[listing:ID]`. `listings` holds the cited listings in citation order, loaded from the DB (IDs that don't exist are dropped). The UI renders cards from `listings`. There is no more `PRODUCT_ID:` tag.
 
