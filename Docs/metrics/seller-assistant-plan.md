@@ -22,10 +22,10 @@ Every research result includes the `usage` block defined in [ADR 0003 §5](../ad
 | `llm` | `ok` · `none` · `fallback:<reason>`. Count fallbacks as failures | step response (#107, PR #133) |
 | `prompt_tokens`, `completion_tokens` | the explain/summarise call | step response (PR #133) |
 | `llm_latency_ms`, `model`, `total_ms` | LLM time, the `GROQ_MODEL` used, full step time | step response (PR #133) |
-| `usage.write_ad` | `{status: ok \| none \| fallback:facts \| fallback:<ExceptionName>, problems[], model, prompt_tokens, completion_tokens, llm_latency_ms}`. Also in `ad_text.status` and the `seller_step` log line | every response at the preview interrupt (PR #133) |
+| `usage.write_ad` | `{runs (per-draft cumulative), status: ok \| none \| fallback:facts \| fallback:<ExceptionName>, problems[], model, prompt_tokens, completion_tokens, llm_latency_ms}`. Also in `ad_text.status` and the `seller_step` log line | every response at the preview interrupt (PR #133) |
 | price-model latency | once #24/#25 exist | later |
 
-**Counting rule:** write_ad tokens and latency appear only on the step where the writer actually ran; cached previews repeat the last values. So count a write_ad run only on the first preview of a draft and after each `rewrite` event (or dedupe on identical `usage.write_ad` between consecutive steps), otherwise cost is double-counted.
+**Counting rule:** `usage.write_ad.runs` is a per-draft cumulative count of real writer calls. Count a write_ad run, with its tokens and latency, **only when `runs` goes up** compared with the previous response for that draft. The writer re-runs on the first preview, on `rewrite`, and when the seller edits a fact at the preview (e.g. price or location). Cached previews repeat the last values with the same `runs`, so they're skipped. Per-draft writer cost = sum over the steps where `runs` increased.
 
 The step response nests the Estimate fields under `usage.research`. All of them also go into a `seller_step rid=… usage=…` log line, so production can be measured without a client.
 
@@ -57,7 +57,7 @@ Targets are **proposed** starting points. They get confirmed against the first m
 ```
 tavily_credits_per_proposal = web_queries × (1 if TAVILY_SEARCH_DEPTH=basic else 2)     # 0 when skipped
 llm_cost_per_proposal       = prompt_tokens × PRICE_IN(GROQ_MODEL) + completion_tokens × PRICE_OUT(GROQ_MODEL)
-cost_per_listing_worst_case = 3 attempts × (2 credits + llm_cost) + (1 + 3 rewrites) × write_ad_llm_cost      # = 6 Tavily credits + LLM
+cost_per_listing_worst_case = 3 attempts × (2 credits + llm_cost) + write_ad.runs × write_ad_llm_cost   # runs = first preview + rewrites (≤3) + fact edits      # = 6 Tavily credits + LLM
 proposals_per_month_free    = SEARCH_MONTHLY_LIMIT (900) ÷ mean(tavily_credits_per_proposal)
 ```
 - **Tavily:** 1,000 free credits/month with no card (client decision 2026-12-23); `basic` = 1 credit, `advanced` = 2. While we stay under the 900 cap, the **cash cost of web search is ₹0**, so what we measure is credits used and how long the quota lasts. Going above the free tier would be a **client (money) decision**.
