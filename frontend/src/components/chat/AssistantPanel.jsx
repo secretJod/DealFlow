@@ -4,6 +4,7 @@ import { sendChat, listConversations, getMessages, chatErrorMessage } from "../.
 import { useAuth } from "../../context/AuthContext";
 import { useAssistant } from "../../context/AssistantContext";
 import SellerFlow from "../seller/SellerFlow";
+import { HELP_STEPS } from "../seller/steps";
 import { timeAgo } from "../../lib/format";
 import { cn } from "../../lib/cn";
 import { Button, Icon, Skeleton } from "../ui";
@@ -189,6 +190,8 @@ function AssistantPanel() {
           </div>
         ) : sellerMode === "build" ? (
           <SellerFlow key={sellerSession} onExit={() => setSellerMode(null)} intro="Hi! I'll ask a few quick questions, one at a time, then show you a preview. Nothing goes live until you click Publish." />
+        ) : sellerMode === "help" ? (
+          <SellerFlow key={sellerSession} steps={HELP_STEPS} onExit={() => setSellerMode(null)} intro="Hi! Describe your item and I'll research similar DealFlow listings and live market prices to suggest a fair price. You decide: approve it, or set your own." />
         ) : view === "history" ? (
           <nav aria-label="Past conversations" className="flex-1 overflow-y-auto p-2">
             {loadingList && conversations.length === 0 && [0, 1, 2].map((i) => <Skeleton key={i} className="m-2 h-14" />)}

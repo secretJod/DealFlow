@@ -27,3 +27,20 @@ export const BUILD_STEPS = [
     map: (v, d) => (v === "Same number" ? d.phone : v === "No WhatsApp" ? "" : normalizePhone(v)) },
 ];
 
+
+const byKey = Object.fromEntries(BUILD_STEPS.map((s) => [s.key, s]));
+
+/** "Help me sell": describe → research/proposal (price step) → photo → contact → preview. */
+export const HELP_STEPS = [
+  { ...byKey.title, ask: "Tell me what you're selling. Brand and model help most." },
+  byKey.category,
+  byKey.condition,
+  byKey.location,
+  { ...byKey.description, ask: "Describe it: age, accessories, any defects. The more detail, the better the estimate.", skip: undefined,
+    validate: (v) => (v.trim().length < 10 ? "Add a bit more detail (10+ characters)." : null) },
+  { ...byKey.price, input: "research" },
+  byKey.image,
+  byKey.contact_consent,
+  byKey.phone,
+  byKey.whatsapp,
+];
