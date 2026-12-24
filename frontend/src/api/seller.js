@@ -68,8 +68,11 @@ async function mockResearch(draft, attempt) {
 
 // ── Real API: Backend draft flow (ADR 0003, #108) ─────────────────────────
 const KIND_MAP = { listing: "dealflow", web_used: "web", web_new: "web" };
+// Once the seller picked a text version, title/description are owned by the seller graph (use_ai_text /
+// keep_original / edit events, Architect #133): never PATCH them directly.
 const draftFields = (d) => ({
-  title: d.title, category: d.category, condition: d.condition, description: d.description,
+  ...(d.text_source ? {} : { title: d.title, description: d.description }),
+  category: d.category, condition: d.condition,
   location: d.location, ...(d.price ? { price: d.price } : {}),
 });
 
