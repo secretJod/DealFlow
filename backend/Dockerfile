@@ -28,4 +28,4 @@ USER app
 EXPOSE 8000
 # Workers/threads via env (WEB_CONCURRENCY, GUNICORN_THREADS). Each worker that serves a search
 # loads its own bge copy (~130 MB, ONNX sessions can't be shared across fork), see PROD-MAC.md.
-CMD ["sh", "-c", "exec gunicorn src.core.wsgi:application --bind 0.0.0.0:8000 --worker-class gthread --workers ${WEB_CONCURRENCY:-2} --threads ${GUNICORN_THREADS:-4} --timeout 40 --access-logfile - --error-logfile -"]
+CMD ["sh", "-c", "exec gunicorn src.core.wsgi:application --bind 0.0.0.0:8000 --worker-class gthread --workers ${WEB_CONCURRENCY:-1} --threads ${GUNICORN_THREADS:-8} --timeout 40 --access-logfile - --error-logfile -"]

@@ -52,7 +52,7 @@ services:
     networks: [app]
     logging: *logging
 
-  # ------------------------------------------------------------------ Django (gunicorn, 2 workers)
+  # ------------------------------------------------------------------ Django (gunicorn, 1 worker x 8 threads)
   backend:
     image: "dealflow-backend:${GIT_SHA:?GIT_SHA must be set}"
     restart: unless-stopped
@@ -69,10 +69,10 @@ services:
       FLASK_AI_URL: http://ai_service:5001/chat
       HEALTH_REQUIRE_AI: "True"
       AI_CHAT_TIMEOUT_SECONDS: "25"      # below gunicorn --timeout 40
-      # Client spec: 2 workers. Once /api/search embeds queries (#65), each worker holds its own
-      # bge copy (~130 MB): 2 x ~190 MB is right at the 384m limit. Then use 1 worker x 8 threads.
-      WEB_CONCURRENCY: "2"
-      GUNICORN_THREADS: "4"
+      # Decided 2026-12-24 (minimum RAM): 1 worker x 8 threads in 384m. Django is I/O-bound, and each
+      # worker would hold its own bge copy (~130 MB) once /api/search embeds queries (#65).
+      WEB_CONCURRENCY: "1"
+      GUNICORN_THREADS: "8"
     ports: !reset []
     volumes: !override
       - ${DF_DATA_DIR}/media:/app/media

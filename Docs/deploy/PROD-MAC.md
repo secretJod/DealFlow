@@ -10,7 +10,7 @@ zrok is not live. The `dealflow` zrok name is reserved, and `dealflow.shares.zro
 | service | image (unpacked / compressed) | mem_limit | **measured idle** | notes |
 |---|---|---|---|---|
 | gateway: nginx:alpine + built React | 76 MB / 22 MB | 64m | **8 MiB** | no Node at runtime; the only published port is 127.0.0.1:8300 |
-| backend: Django, gunicorn 2×4 gthread | 318 MB / 64 MB | 384m | **120 MiB** | multi-stage; static files collected at build |
+| backend: Django, gunicorn 1×8 gthread | 318 MB / 64 MB | 384m | **120 MiB** | multi-stage; static files collected at build |
 | ai_service: Flask, gunicorn 1×8, **ONNX/fastembed, no torch** | ≈630 MB / 354 MB | 768m | **293 MiB** (peak with all 3 models loaded: **617 MiB**) | models baked in at build: MiniLM router, bge-small, ms-marco reranker |
 | db: pgvector/pgvector:pg16 | 160 MB compressed | 384m | **28 MiB** | shared_buffers 64MB, max_connections 30 |
 | migrate (one-off) | same image as backend | 384m | 0 after it exits | `migrate` + `embed_listings`, then exits |
@@ -176,5 +176,5 @@ Internal-only table rows:
 - **Logs:** `prodctl logs dealflow backend` (or `ai_service`, `db`, `gateway`).
 - **Backup:** `prodctl ps dealflow`, then `docker exec dealflow-db-1 pg_dump -U dealflow dealflow_db > dealflow.sql`.
 - **POSTGRES_PASSWORD:** don't change it after the first deploy. It is stored in the `dealflow_pgdata` volume.
-- **Backend workers vs. RAM:** the image reads `WEB_CONCURRENCY`/`GUNICORN_THREADS` (overlay: 2×4, the client's spec). After #65, every search embeds the query, and each worker loads its own ~130 MB bge copy, which puts 2 workers at about 380 MiB against a 384m limit. The Architect recommends **1 worker × 8 threads** (Django is I/O-bound). Client decision: set `WEB_CONCURRENCY: "1"`, `GUNICORN_THREADS: "8"`, or raise the backend limit to 512m.
+- **Backend workers: decided 2026-12-24, 1 worker / 384 MB.** gunicorn runs 1 gthread worker × 8 threads (`WEB_CONCURRENCY=1`, `GUNICORN_THREADS=8`, timeout 40 s). Django is I/O-bound, and a single worker holds only one bge copy (~130 MB) once /api/search embeds queries (#65): about 60 + 130 MiB plus headroom fits in 384m.
 - **Known gap:** Django admin CSS stays unstyled until #93 (STORAGES + app order) is merged. The app itself is not affected.
