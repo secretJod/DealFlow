@@ -171,7 +171,8 @@ def apply_publish_text(draft, ad_text):
         logger.warning("draft %s: publish text adds numbers %s; using the seller's text", draft.pk, sorted(invented))
         draft.text_source = Listing.TextSource.ORIGINAL
         return
-    draft.original_title, draft.original_description = draft.title, draft.description
+    if not (draft.original_title or draft.original_description):  # keep the seller's first wording
+        draft.original_title, draft.original_description = draft.title, draft.description
     draft.title, draft.description = title, scrub_phone_text(description or draft.description)
 
 
@@ -187,7 +188,8 @@ def apply_chosen_text(draft):
                        draft.pk, sorted(invented))
         draft.text_source = Listing.TextSource.ORIGINAL
         return
-    draft.original_title, draft.original_description = draft.title, draft.description
+    if not (draft.original_title or draft.original_description):  # keep the seller's first wording
+        draft.original_title, draft.original_description = draft.title, draft.description
     draft.title = draft.ai_title
     draft.description = draft.ai_description or draft.description
 
