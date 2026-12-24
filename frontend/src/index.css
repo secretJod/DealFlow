@@ -1,9 +1,108 @@
 @import "tailwindcss";
 
 @source "../index.html";
-@source "./**/*.{js,ts,jsx,tsx}";
+@source "./**/*.{js,jsx}";
 
+/* Dark mode is class-based (html.dark), set by ThemeProvider from the user's
+   choice or the OS preference. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ── Design tokens ─────────────────────────────────────────────────────────
+   One brand colour (indigo) + neutrals. Semantic colours (bg, surface, fg,
+   muted, border) switch with the theme, so components never hardcode them. */
 @theme {
-  --color-olx-dark: #002f34;
-  --color-olx-teal: #23e5db;
+  --color-brand-50: #eef2ff;
+  --color-brand-100: #e0e7ff;
+  --color-brand-200: #c7d2fe;
+  --color-brand-300: #a5b4fc;
+  --color-brand-400: #818cf8;
+  --color-brand-500: #6366f1;
+  --color-brand-600: #4f46e5; /* primary: 6.3:1 on white (AA) */
+  --color-brand-700: #4338ca;
+  --color-brand-800: #3730a3;
+  --color-brand-900: #312e81;
+
+  --color-success: #15803d;
+  --color-warning: #b45309;
+  --color-danger: #dc2626;
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  /* Type scale (1.2 ratio) */
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 1.875rem;
+  --text-4xl: 2.25rem;
+  --text-5xl: 3rem;
+
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.5rem;
+
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.06), 0 1px 3px rgb(15 23 42 / 0.08);
+  --shadow-raised: 0 4px 12px rgb(15 23 42 / 0.08), 0 2px 4px rgb(15 23 42 / 0.06);
+  --shadow-overlay: 0 20px 40px rgb(15 23 42 / 0.18), 0 8px 16px rgb(15 23 42 / 0.1);
+
+  --animate-fade-in: fade-in 150ms ease-out;
+  --animate-slide-in-right: slide-in-right 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-slide-up: slide-up 200ms ease-out;
+}
+
+@theme inline {
+  --color-bg: var(--df-bg);
+  --color-surface: var(--df-surface);
+  --color-surface-2: var(--df-surface-2);
+  --color-fg: var(--df-fg);
+  --color-muted: var(--df-muted);
+  --color-border: var(--df-border);
+  --color-ring: var(--df-ring);
+}
+
+:root {
+  --df-bg: #f8fafc;
+  --df-surface: #ffffff;
+  --df-surface-2: #f1f5f9;
+  --df-fg: #0f172a;
+  --df-muted: #475569; /* 7.5:1 on white */
+  --df-border: #e2e8f0;
+  --df-ring: #4f46e5;
+  color-scheme: light;
+}
+
+.dark {
+  --df-bg: #0b1120;
+  --df-surface: #111827;
+  --df-surface-2: #1f2937;
+  --df-fg: #f1f5f9;
+  --df-muted: #94a3b8; /* 7.0:1 on #111827 */
+  --df-border: #273244;
+  --df-ring: #818cf8;
+  color-scheme: dark;
+}
+
+@keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes slide-in-right { from { transform: translateX(100%) } to { transform: translateX(0) } }
+@keyframes slide-up { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: translateY(0) } }
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    @apply bg-bg text-fg font-sans antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--df-ring);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
 }
