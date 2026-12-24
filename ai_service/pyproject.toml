@@ -12,7 +12,13 @@ dependencies = [
     "gunicorn",
     "langchain-huggingface>=1.2.0",
     "python-dotenv>=1.2.1",
-    "semantic-router[local]>=0.1.12",
+    "semantic-router[local]>=0.1.15,<0.2",
     "torch>=2.10.0",
     "transformers>=4.57.6",
 ]
+
+[tool.uv]
+# CVE-2026-42208 (#60): litellm 1.82.8 was a compromised wheel that exfiltrated
+# credentials on Python startup. litellm is pinned exactly (to a release that had
+# been public for 2+ weeks), so any future bump is a deliberate, reviewed change.
+constraint-dependencies = ["litellm==1.111.0", "litellm!=1.82.8"]
