@@ -245,3 +245,15 @@ def test_write_ad_status_and_tokens_in_usage():
     res = send2(*SELF_FLOW)
     assert res["usage"]["write_ad"]["status"] == "fallback:facts"
     assert any("warranty" in p for p in res["usage"]["write_ad"]["problems"])
+
+
+def test_write_ad_runs_counter_counts_every_real_call():
+    w = Writer()
+    send, state = seller(w)
+    runs = lambda r: r["usage"]["write_ad"]["runs"]
+    assert runs(send(*SELF_FLOW)) == 1
+    assert runs(send({"type": "keep_original"})) == 1          # cached, not a new call
+    assert runs(send({"type": "rewrite"})) == 2
+    send({"type": "edit", "field": "location"})
+    assert runs(send(answer("Udaipur"))) == 3                    # fact changed -> regenerated
+    assert w.calls == 3
