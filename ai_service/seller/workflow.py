@@ -57,6 +57,7 @@ class SellerState(TypedDict, total=False):
     ad_status: str                      # ok | none | fallback:<reason>
     ad_facts_key: Optional[str]         # facts the current ai_text was written from
     rewrite_requested: bool
+    ad_usage: dict                      # last write_ad call: status, problems, tokens, latency
 
 
 def initial_state() -> SellerState:
@@ -250,7 +251,8 @@ def make_write_ad_node(writer: Callable | None):
         if state.get("ad_facts_key") == key and not state.get("rewrite_requested"):
             return {}
         res = AW.write_ad(fields, photos, writer)
-        upd = {"ai_text": res["ai"], "ad_status": res["status"], "ad_facts_key": key, "rewrite_requested": False}
+        upd = {"ai_text": res["ai"], "ad_status": res["status"], "ad_facts_key": key, "rewrite_requested": False,
+               "ad_usage": {"status": res["status"], "problems": res.get("problems", []), **(res.get("usage") or {})}}
         if res["ai"] is None:
             upd["text_source"] = "original" if state.get("text_source") != "edited" else "edited"
             if res["status"].startswith("fallback"):
@@ -453,6 +455,7 @@ def snapshot_response(snap) -> dict:
         out["proposal"] = {k: v for k, v in out["ui"].items() if k != "type"}
     if out["ui"].get("type") == "preview":
         out["card"] = out["ui"]["card"]
+        out["usage"]["write_ad"] = {"status": values.get("ad_status", "none"), **(values.get("ad_usage") or {})}
     out["ad_text"] = ad_text(values)
     return out
 

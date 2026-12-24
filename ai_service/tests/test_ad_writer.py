@@ -235,3 +235,13 @@ def test_ad_text_mirrored_in_state_fields_for_django():
     res = send({"type": "keep_original"})
     assert res["state"]["fields"]["text_source"] == "original"
     assert "ai_title" not in state()["fields"]  # mirror only; graph state stays clean
+
+
+def test_write_ad_status_and_tokens_in_usage():
+    send, state = seller(Writer())
+    res = send(*SELF_FLOW)
+    assert res["usage"]["write_ad"]["status"] == "ok" and res["usage"]["write_ad"]["prompt_tokens"] == 5
+    send2, _ = seller(Writer(bad=True))
+    res = send2(*SELF_FLOW)
+    assert res["usage"]["write_ad"]["status"] == "fallback:facts"
+    assert any("warranty" in p for p in res["usage"]["write_ad"]["problems"])
