@@ -27,6 +27,7 @@ DealFlow is a full-stack marketplace where people post items for sale, browse li
 - 🔎 Hybrid search: vector + full-text, with filters (`GET /api/search`).
 - 📚 Real RAG: the assistant retrieves the top matching listings and cites them, instead of reading the whole inventory.
 - 💬 Saved conversations you can list and resume.
+- 🔑 **Google Sign-In replaces username/password** (client decision 2026-12-24). The access token is kept in memory and the refresh token in an httpOnly cookie ([auth doc, PR #154](https://github.com/secretJod/DealFlow/pull/154)).
 - 🧑‍💼 AI Seller Assistant: a guided ad builder, plus price research on comparable listings and the web ([feature doc, PR #123](https://github.com/secretJod/DealFlow/pull/123)).
 - 🎨 Redesigned UI with dark mode.
 
@@ -94,6 +95,16 @@ uv sync && uv run python app.py             # http://localhost:5001 (first start
 cd frontend
 npm install && npm run dev                  # http://localhost:5173
 ```
+
+### Google Sign-In (needed once the auth PRs merge)
+Sign-in uses Google only. Create an OAuth **Web** Client ID (steps: [`Docs/auth/google-sign-in.md`](Docs/auth/google-sign-in.md#3-client-setup-google-cloud-one-time-about-10-minutes)), add `http://localhost:5173` as an authorized JavaScript origin, then put the **same** ID in both env files:
+```bash
+# backend/.env
+GOOGLE_CLIENT_ID=<id>.apps.googleusercontent.com
+# frontend/.env (read at build time, so restart `npm run dev` after changing it)
+VITE_GOOGLE_CLIENT_ID=<id>.apps.googleusercontent.com
+```
+For Option A, export both before running `docker compose up --build`. The backend tests mock Google, so they run without a real ID.
 
 > A one-command launcher, `scripts/dev.sh` / `make dev`, is in review (#63). This section will switch to it once it merges.
 
