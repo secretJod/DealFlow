@@ -1,5 +1,7 @@
 # Auth API: Google Sign-In (ADR 0004, #147)
 
+> Flow, sequence diagram and Google Cloud setup: [`Docs/auth/google-sign-in.md`](../auth/google-sign-in.md). Design: ADR 0004.
+
 Password login and register are **removed** (`/api/token/`, `/api/token/refresh/` and `/api/register/` now return 404). Django admin keeps its own staff password login at `/admin/`.
 
 | Method | Path | Body | Response |

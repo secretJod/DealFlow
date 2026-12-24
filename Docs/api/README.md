@@ -11,7 +11,8 @@
 | Django REST API | `http://127.0.0.1:8000` | Frontend, Postman |
 | Flask AI service | `http://127.0.0.1:5001` (`FLASK_AI_URL`) | Django only (internal) |
 
-**Auth.** JWT via SimpleJWT. Send `Authorization: Bearer <access>`. The access token lasts **60 min** and the refresh token **1 day**.
+**Auth.** JWT via SimpleJWT. Send `Authorization: Bearer <access>`.
+> ⚠️ **Auth changed (client decision 2026-12-24).** Users now sign in with **Google** only. See [`auth.md`](auth.md). The register/token endpoints below are kept for the baseline record and return **404** once ADR 0004 ships. The access token lasts 15 min, and the refresh token is a 7-day httpOnly cookie.
 **Format.** JSON, except `POST /api/listings/`, which needs `multipart/form-data` when you upload an image.
 **Pagination.** None. `GET /api/listings/` returns every listing.
 
@@ -37,7 +38,7 @@
 
 ---
 
-## Auth
+## Auth (baseline, removed in v2; see [auth.md](auth.md))
 
 ### `POST /api/register/`
 ```json
