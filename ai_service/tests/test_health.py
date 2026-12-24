@@ -17,7 +17,9 @@ def test_health_ok_when_key_set(client, monkeypatch):
     monkeypatch.setenv("GROQ_MODEL", "some/model")
     resp = client.get("/health")
     assert resp.status_code == 200
-    assert resp.json == {"status": "ok", "llm_configured": True, "model": "some/model"}
+    assert {k: resp.json[k] for k in ("status", "llm_configured", "model")} == \
+        {"status": "ok", "llm_configured": True, "model": "some/model"}
+    assert resp.json["reranker"] in {"ready", "loading", "failed", "unavailable"}
     assert resp.headers["Cache-Control"] == "no-store"
 
 

@@ -261,10 +261,12 @@ def test_reranker_never_blocks_while_model_is_loading():
 
 
 def test_health_reports_reranker_state(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "x")
     client = app_module.app.test_client()
     monkeypatch.setattr(rag.reranker, "_model", None)
     monkeypatch.setattr(rag.reranker, "_failed", False)
-    assert client.get("/health").get_json() == {"status": "ok", "reranker": "loading"}
+    body = client.get("/health").get_json()
+    assert (body["status"], body["reranker"]) == ("ok", "loading")
     monkeypatch.setattr(rag.reranker, "_model", object())
     r = client.get("/health")
     assert r.status_code == 200 and r.get_json()["reranker"] == "ready"
