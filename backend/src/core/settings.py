@@ -35,8 +35,15 @@ _DEV_HOSTS = ['localhost', '127.0.0.1']
 ALLOWED_HOSTS = env_list('DJANGO_ALLOWED_HOSTS') + (_DEV_HOSTS if DEBUG else [])
 
 _DEV_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173']
-CORS_ALLOWED_ORIGINS = env_list('CORS_ALLOWED_ORIGINS') + (_DEV_ORIGINS if DEBUG else [])
+# The refresh cookie needs credentialed CORS: only our own site (PUBLIC_ORIGIN) and,
+# in DEBUG, the Vite dev server (ADR 0004).
+PUBLIC_ORIGIN = os.environ.get('PUBLIC_ORIGIN', '').rstrip('/')
+CORS_ALLOWED_ORIGINS = ([PUBLIC_ORIGIN] if PUBLIC_ORIGIN else []) + env_list('CORS_ALLOWED_ORIGINS') + (_DEV_ORIGINS if DEBUG else [])
+CORS_ALLOW_CREDENTIALS = True
 CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
+
+# Google Sign-In: the OAuth client id is public (ID-token flow, no client secret).
+GOOGLE_CLIENT_ID = os.environ.get('GOOGLE_CLIENT_ID', '')
 
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
@@ -55,6 +62,7 @@ INSTALLED_APPS = [
     'django.contrib.postgres',   # pgvector HnswIndex (issue #16)
     'cloudinary',          # Cloudinary support
     'rest_framework',
+    'rest_framework_simplejwt.token_blacklist',  # refresh rotation + logout (ADR 0004)
     'corsheaders',
     'src.listings',            # Corrected from 'src.listings' for standard structure
 ]
@@ -125,8 +133,11 @@ REST_FRAMEWORK = {
 }
 
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=60),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=1),
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "UPDATE_LAST_LOGIN": True,
 }
 
 # Default primary key field type
