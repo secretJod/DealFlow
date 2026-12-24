@@ -12,6 +12,9 @@ Secure by default: with no env vars set, the apps run in **production mode** (de
 | `CORS_ALLOWED_ORIGINS` | e.g. `https://dealflow.onrender.com` | — | Comma-separated origins. `http://localhost:5173,http://127.0.0.1:5173` auto-added in debug. Also used as `CSRF_TRUSTED_ORIGINS`. |
 | `DATABASE_URL` | Neon URL | local Postgres | |
 | `CLOUDINARY_CLOUD_NAME` / `_API_KEY` / `_API_SECRET` | required | optional | |
+| `EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | same | Listing embeddings (#17). Must output 384-d vectors; changing it marks every embedding stale, so run `manage.py embed_listings`. |
+| `EMBEDDINGS_ON_SAVE` | `True` | `True` | Embed a listing after create/update (only when its text changed). |
+| `EMBEDDINGS_ASYNC` | `True` | `True` | Run the embedding on a background thread so requests aren't slowed down. Tests set it to `False`. |
 
 When debug is off, secure cookies and `SECURE_PROXY_SSL_HEADER` (Render terminates TLS) are enabled.
 
