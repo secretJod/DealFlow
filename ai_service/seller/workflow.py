@@ -11,6 +11,7 @@ Nodes: choose_path → collect_details ⟲ → research → propose → decide �
 from __future__ import annotations
 
 import logging
+import inspect
 import os
 from typing import Any, Callable, Literal, Optional, TypedDict
 
@@ -40,6 +41,7 @@ class SellerState(TypedDict, total=False):
     research_attempts: int              # max 3; Django enforces it too
     extra_details: list[str]
     last_research: Optional[dict]       # research.Estimate as dict
+    research_runs: int                  # every research run (varies the query); attempts count only new results
     proposal: Optional[dict]            # {"text", "ui", "usage"}
     decision: Optional[Decision]
     has_phone: bool
@@ -61,7 +63,7 @@ class SellerState(TypedDict, total=False):
 
 
 def initial_state() -> SellerState:
-    return {"path": None, "fields": {}, "missing_fields": [], "pending_field": None, "research_attempts": 0,
+    return {"path": None, "fields": {}, "missing_fields": [], "pending_field": None, "research_attempts": 0, "research_runs": 0,
             "extra_details": [], "last_research": None, "proposal": None, "decision": None, "has_phone": False,
             "has_whatsapp": False, "photos": 0, "skipped": [], "card": None, "notice": "", "published": False,
             "ai_text": None, "edited_text": None, "text_source": "original", "rewrites": 0, "ad_status": "none",
@@ -156,13 +158,31 @@ def collect_details(state: SellerState):
         return {"notice": error}
     fields = dict(state.get("fields", {}))
     skipped = list(state.get("skipped", []))
-    if f == "description" and value == "":
-        skipped.append("description")
+    if f in T.OPTIONAL and value == "":
+        skipped.append(f)
     else:
         fields[f] = value
         if f == "price":
             fields["price_source"] = "self"
     return {"fields": fields, "skipped": skipped, "notice": "", "missing_fields": [f]}
+
+
+NOTHING_NEW_MSG = "I searched again with different wording but found nothing new, so that try didn't count."
+MAX_RESEARCH_RUNS = MAX_RESEARCH_ATTEMPTS + 2   # bounds web spend when retries keep finding nothing new
+
+
+def _fingerprint(est: dict):
+    return (est.get("suggested"), est.get("low"), est.get("high"),
+            tuple(sorted(s.get("url") or s.get("source") or "" for s in est.get("sources", []))))
+
+
+def _call_research(fn: Callable, details: dict, attempt: int):
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        params = {}
+    takes = "attempt" in params or any(p.kind is p.VAR_KEYWORD for p in params.values())
+    return fn(details, attempt=attempt) if takes else fn(details)   # tests may pass fn(details)
 
 
 def make_research_node(research_fn: Callable):
@@ -181,10 +201,15 @@ def make_research_node(research_fn: Callable):
         details = {k: v for k, v in state.get("fields", {}).items() if k not in ("phone", "whatsapp")}
         if state.get("extra_details"):
             details["description"] = " ".join(filter(None, [details.get("description", "")] + state["extra_details"]))
-        est = research_fn(details)
+        runs = state.get("research_runs", 0) + 1
+        est = _call_research(research_fn, details, runs)
         est = est.to_dict() if hasattr(est, "to_dict") else est
+        prev = state.get("last_research")
+        if prev and _fingerprint(prev) == _fingerprint(est):
+            # Same range and sources as before: say so and DON'T spend an attempt (demo bug #3).
+            return {"last_research": est, "research_runs": runs, "decision": "researched", "notice": NOTHING_NEW_MSG}
         return {"last_research": est, "research_attempts": state.get("research_attempts", 0) + 1,
-                "decision": "researched", "notice": ""}
+                "research_runs": runs, "decision": "researched", "notice": ""}
     return research
 
 
@@ -192,6 +217,8 @@ def make_propose_node(llm: Callable | None):
     def propose(state: SellerState):
         est = state["last_research"]
         left = MAX_RESEARCH_ATTEMPTS - state.get("research_attempts", 0)
+        if state.get("research_runs", 0) >= MAX_RESEARCH_RUNS:
+            left = 0
         options = ["approve", "own"] + (["retry"] if left > 0 else [])
         if est.get("suggested") is None:
             missing = ", ".join(research_mod.ASKABLE[m] for m in est.get("missing", []) if m in research_mod.ASKABLE)
@@ -212,7 +239,10 @@ def make_propose_node(llm: Callable | None):
 
 def decide(state: SellerState):
     p = state["proposal"]
-    ev = interrupt({"node": "decide", "reply": _prefix(state, p["text"]), "ui": p["ui"], "actions": [],
+    # Django reserved an attempt before this run; when it found nothing new, ask it to sync its counter
+    # down to state.research_attempts (idempotent: it copies the number, it doesn't decrement).
+    actions = ["sync_research_attempts"] if state.get("notice") == NOTHING_NEW_MSG else []
+    ev = interrupt({"node": "decide", "reply": _prefix(state, p["text"]), "ui": p["ui"], "actions": actions,
                     "usage": p.get("usage", {})})
     t, choice = ev.get("type"), ev.get("choice")
     exhausted = state.get("research_attempts", 0) >= MAX_RESEARCH_ATTEMPTS
@@ -388,7 +418,7 @@ def build_graph(checkpointer=None, *, research_fn: Callable | None = None, llm: 
     g = StateGraph(SellerState)
     g.add_node("choose_path", choose_path)
     g.add_node("collect_details", collect_details)
-    g.add_node("research", make_research_node(research_fn or (lambda d: research_mod.research(d))))
+    g.add_node("research", make_research_node(research_fn or (lambda d, attempt=1: research_mod.research(d, attempt=attempt))))
     g.add_node("propose", make_propose_node(llm))
     g.add_node("decide", decide)
     g.add_node("ad_builder", ad_builder)

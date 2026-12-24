@@ -25,14 +25,17 @@ CONDITIONS = {
 # Path A asks for these in order (ADR 0003 §3). photos/contact are collected by the UI, not by chat.
 SELF_FIELDS = ["title", "category", "condition", "price", "location", "description", "photos", "contact"]
 # Path B: what research needs before it can run.
-HELP_FIELDS = ["title", "category", "condition"]
-OPTIONAL = {"description"}
+# Age and variant come before research: they decide which comparables are real matches (demo bug #4).
+HELP_FIELDS = ["title", "category", "condition", "variant", "age_months"]
+OPTIONAL = {"description", "variant"}
 UI_FIELDS = {"photos", "contact"}
 
 QUESTIONS = {
     "title": "What are you selling? Give a short title, e.g. \"iPhone 13 128GB Blue\".",
     "category": "Which category is it in (e.g. Mobiles, Electronics, Furniture, Vehicles, Fashion)?",
     "condition": "What condition is it in: new, like new, good, fair or poor?",
+    "variant": "Which exact model/variant is it (e.g. storage \"128GB\", size, Pro/Max)? Say \"none\" if it has none.",
+    "age_months": "How old is it (e.g. \"8 months\" or \"2 years\")?",
     "price": "What price do you want to ask (in ₹)?",
     "location": "Where is the item located (city / area)?",
     "description": "Anything else a buyer should know (age, accessories, bill, defects)? Say \"skip\" to leave it out.",
@@ -53,7 +56,7 @@ def _clean(text) -> str:
 def validate(field_name: str, text: str):
     """Return (value, error). Never raises."""
     t = _clean(text)
-    if field_name == "description" and t.lower() in {"skip", "no", "none", "-", ""}:
+    if field_name in ("description", "variant") and t.lower() in {"skip", "no", "none", "-", "", "n/a", "na"}:
         return "", None
     if PHONE_RE.search(t):
         return None, "Please don't type phone numbers in chat. Use the contact form instead."
@@ -68,11 +71,30 @@ def validate(field_name: str, text: str):
         return None, "Please choose one of: new, like new, good, fair, poor."
     if field_name == "price":
         return parse_price(t)
+    if field_name == "age_months":
+        return parse_age(t)
+    if field_name == "variant":
+        return (t[:60], None) if len(t) <= 60 else (None, "Please keep the variant short (max 60 characters).")
     if field_name == "location":
         return (t, None) if 2 <= len(t) <= 80 else (None, "Please give a city or area.")
     if field_name == "description":
         return (t[:2000], None)
     return t, None
+
+
+def parse_age(text: str):
+    """'8 months' -> 8, '2 years' -> 24, '1.5 yrs' -> 18, 'new'/'unused' -> 0."""
+    t = text.lower()
+    if re.search(r"\b(new|unused|sealed|brand new)\b", t) and not re.search(r"\d", t):
+        return 0, None
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(years?|yrs?|y|months?|mos?|m|weeks?|w)?\b", t)
+    if not m:
+        return None, "Please tell me the age, e.g. \"8 months\" or \"2 years\"."
+    n, unit = float(m.group(1)), (m.group(2) or "m")
+    months = n * 12 if unit.startswith("y") else n / 4.345 if unit.startswith("w") else n
+    if months > 600:
+        return None, "That age looks too large. Please give it in months or years."
+    return int(round(months)), None
 
 
 def parse_price(text: str):

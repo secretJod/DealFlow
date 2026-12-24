@@ -53,7 +53,7 @@ SELLER_INPUT: {facts}"""
 
 def ad_facts(fields: dict, photos: int = 0) -> dict:
     """The only facts the writer may use (never contact numbers)."""
-    keys = ("title", "category", "brand", "condition", "age_months", "price", "location", "description")
+    keys = ("title", "category", "brand", "variant", "condition", "age_months", "price", "location", "description")
     facts = {k: fields[k] for k in keys if fields.get(k) not in (None, "")}
     if "age_months" in facts:
         facts["age"] = f"{facts.pop('age_months')} months"

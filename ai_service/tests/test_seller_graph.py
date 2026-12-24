@@ -23,12 +23,18 @@ _ids = itertools.count(1)
 
 
 class Researcher:
-    def __init__(self, result=EST):
-        self.result, self.calls = result, []
+    """Each attempt finds one extra source (like a re-phrased web query) unless vary=False."""
 
-    def __call__(self, details):
+    def __init__(self, result=EST, vary=True):
+        self.result, self.calls, self.attempts, self.vary = result, [], [], vary
+
+    def __call__(self, details, attempt=1):
         self.calls.append(details)
-        return self.result
+        self.attempts.append(attempt)
+        if not self.vary or not isinstance(self.result, dict):
+            return self.result
+        return {**self.result, "sources": list(self.result.get("sources", [])) +
+                [{"title": f"page {attempt}", "source": f"https://r{attempt}.example", "price": 1, "kind": "web_used"}]}
 
 
 class Seller:
@@ -61,7 +67,8 @@ def answer(text):
 SELF_FLOW = [{"type": "choose", "path": "self"}, answer("iPhone 13 128GB"), answer("mobiles"), answer("like new"),
              answer("₹40k"), answer("Jaipur"), answer("skip"), {"type": "photos_saved", "count": 2},
              {"type": "contact_saved", "phone": True, "whatsapp": False}]
-HELP_START = [{"type": "choose", "path": "help"}, answer("iPhone 13 128GB"), answer("Mobiles"), answer("good")]
+HELP_START = [{"type": "choose", "path": "help"}, answer("iPhone 13 128GB"), answer("Mobiles"), answer("good"),
+              answer("128GB"), answer("8 months")]
 FINISH = [answer("Jaipur"), answer("skip"), {"type": "photos_saved", "count": 1}, {"type": "contact_saved", "whatsapp": True}]
 
 
@@ -319,7 +326,7 @@ def test_http_contract_full_help_flow(client):
     d = 9001
     body = post(client, d, {"type": "choose", "path": "help"}).get_json()
     assert body["state"]["pending_field"] == "title" and body["request_id"] == "rid1"
-    for text in ("iPhone 13 128GB", "Mobiles", "good"):
+    for text in ("iPhone 13 128GB", "Mobiles", "good", "128GB", "8 months"):
         body = post(client, d, answer(text)).get_json()
     assert body["event"] == {"type": "research"} and "reserve_research_attempt" in body["actions"]
     body = post(client, d, {"type": "research"},
@@ -337,3 +344,49 @@ def test_http_strips_contact_numbers_from_events(client):
     post(client, 9002, {"type": "choose", "path": "self"})
     body = post(client, 9002, {"type": "answer", "text": "iPhone", "phone": "+919876543210"}).get_json()
     assert "+919876543210" not in str(body)
+
+
+# ---- demo bugs (draft 203): retry must vary or not spend; help asks variant + age first ----
+def test_help_path_asks_variant_and_age_before_research():
+    s = Seller()
+    res = s.run({"type": "choose", "path": "help"}, answer("iPhone 13"), answer("Mobiles"), answer("good"))
+    assert res["state"]["pending_field"] == "variant" and not s.research.calls
+    res = s.send(answer("128GB"))
+    assert res["state"]["pending_field"] == "age_months"
+    res = s.send(answer("1.5 years"))
+    assert res["actions"] == ["reserve_research_attempt"]
+    s.send({"type": "research"})
+    assert s.research.calls[-1]["variant"] == "128GB" and s.research.calls[-1]["age_months"] == 18
+
+
+def test_variant_none_is_skipped_and_bad_age_reasks():
+    s = Seller()
+    s.run({"type": "choose", "path": "help"}, answer("Wooden study table"), answer("Furniture"), answer("good"))
+    res = s.send(answer("none"))
+    assert res["state"]["pending_field"] == "age_months" and "variant" in s.state["skipped"]
+    res = s.send(answer("dunno"))
+    assert res["state"]["pending_field"] == "age_months" and "age" in res["reply"].lower()
+
+
+def test_retry_passes_a_new_attempt_number_so_the_query_changes():
+    s = Seller()
+    s.run(*HELP_START, {"type": "research"}, {"type": "reject", "choice": "retry", "text": "box"}, {"type": "research"})
+    assert s.research.attempts == [1, 2] and s.state["research_attempts"] == 2
+
+
+def test_retry_with_nothing_new_does_not_spend_an_attempt():
+    s = Seller(research=Researcher(vary=False))
+    s.run(*HELP_START, {"type": "research"})
+    res = s.run({"type": "reject", "choice": "retry", "text": "box"}, {"type": "research"})
+    assert s.state["research_attempts"] == 1 and s.state["research_runs"] == 2
+    assert "found nothing new" in res["reply"] and "sync_research_attempts" in res["actions"]
+    assert "retry" in res["proposal"]["options"]
+
+
+def test_endless_nothing_new_retries_are_capped_by_runs():
+    s = Seller(research=Researcher(vary=False))
+    s.run(*HELP_START, {"type": "research"})
+    for _ in range(4):
+        res = s.run({"type": "reject", "choice": "retry", "text": "x"}, {"type": "research"})
+    assert s.state["research_runs"] == 5 and s.state["research_attempts"] == 1
+    assert "retry" not in res["proposal"]["options"]
