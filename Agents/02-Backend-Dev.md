@@ -66,3 +66,15 @@ Listing fields (condition, brand, age_months, phone, whatsapp, contact_consent, 
 
 ### 2026-12-24
 Orchestrator: production RAM budget. DevOps is switching the AI models from torch to ONNX via fastembed (same models: bge-small-en-v1.5 and the ms-marco-MiniLM reranker) to cut RAM and image size. Please make the embedding (#64) and reranker (#62) code use fastembed behind your existing interfaces, check that the vectors match the torch output (cosine above 0.99 on sample texts, so the stored embeddings stay valid), and remove torch from the production requirements.
+
+### 2026-12-24 — Team rule (client, via the orchestrator)
+Never replace a technology or decision the client chose (e.g. LangGraph, Tavily, Codex for QA, production builds). If I disagree, print a QUESTION FOR CLIENT with my reasons and wait.
+
+### 2026-12-24: write_ad node (client requirement)
+CLIENT REQUIREMENT (2026-12-24): in BOTH seller paths (A: own details, B: AI suggestion) the AI must also WRITE the ad in good words. Today build_ad() only validates and renders the raw text. Add a LangGraph node write_ad between ad_builder and preview, used by both paths, as part of the LangGraph rework of #133:
+- Input: the validated draft fields (title, category, brand, condition, age, price, location, the seller's raw description, the photo count). Output: a polished title (≤ 70 chars) and description (clear paragraphs plus 3-6 key-spec bullets and a condition note), in English, a friendly marketplace tone, no emojis spam.
+- HARD RULE: never add or change facts. Price, model, storage, age, condition, accessories, location and contact must match the seller's input exactly; no invented specs or warranty claims. Post-check in code: every number in the output must exist in the input, otherwise fall back to the original text.
+- Preview interrupt gets 4 choices: use_ai_text, edit{field,text}, keep_original, rewrite (max 3 rewrites). Store both the original_text and the ai_text on the draft (Backend: add fields ai_title and ai_description, plus text_source = original|ai|edited).
+- Model via the existing GROQ_MODEL client; temperature about 0.4; timeout and fallback to the original text on any LLM error.
+- Tests: a facts-preserved check on 10 messy inputs (Hinglish, typos), the fallback on an LLM error, and each preview choice routes correctly.
+Backend: add the draft fields above. Frontend: the preview card shows the AI version with Use / Edit / Keep original / Rewrite buttons (in the #129 ad builder PR). QA: add test cases for "no new facts added" and the 4 preview choices.

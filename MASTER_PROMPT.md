@@ -54,6 +54,8 @@ When a user arrives as a **seller**, they get two paths:
    - **Reject** → choose **"Set my own details"** (jump to path A) or **"Retry"** (research again with more detail).
    - **Up to 3 research tries per listing.** After that, only the self-pricing path is offered.
 
+**AI ad writer (both paths, client requirement 2026-12-24):** after the details are collected, in path A or B, the AI rewrites the title and description into a polished ad. It never changes facts (price, specs, age, condition, contact). At the preview the seller can choose: use the AI text, edit it, keep their original, or rewrite (max 3). Publish only on the seller's click.
+
 **Contact privacy (orchestrator default, client can override):** phone and WhatsApp numbers are shown only to logged-in buyers, behind a rate-limited "Show number" click, with a "Chat on WhatsApp" button. The seller ticks a consent box and can hide their number at any time.
 
 <details><summary>Client's original wording (23 Dec)</summary>

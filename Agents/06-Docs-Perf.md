@@ -53,3 +53,6 @@ Orchestrator: the permanent production URL is https://dealflow.shares.zrok.io (z
 
 ### Session 5 — 2026-12-24
 README 2.0: Live demo https://dealflow.shares.zrok.io + status badge, actively developed note + roadmap link; "launching soon" until /api/health/ 200; remove [Live Demo Link] + Page Speed 95% claim.
+
+### Session 5 — 2026-12-24 (team rule)
+Never replace a client-chosen technology/decision (LangGraph, Tavily, Codex for QA, production builds). Disagreement -> QUESTION FOR CLIENT with reasons, then wait.

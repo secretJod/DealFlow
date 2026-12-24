@@ -60,3 +60,15 @@ CLIENT DECISION (firm, 2026-12-24): the seller assistant MUST use LangGraph. The
 (4) Keep the POST /v2/seller/step contract the same for the frontend (it maps to graph.invoke or resume), so the Frontend PRs #125/#129/#131/#136 don't change.
 (5) Tests: graph routing for every edge (approve, reject→self, retry x3 then blocked, publish only on explicit resume), resume after a restart via the checkpointer, and mocked Tavily/LLM. Add a rendered graph diagram (graph.get_graph().draw_mermaid()) to ADR 0003.
 (6) Check the RAM/image impact (no torch) and report it. Rule for everyone from now on: never replace a client-chosen technology; if you think it's wrong, print a QUESTION FOR CLIENT and wait.
+
+### Session — 2026-12-24 (client decision: LangGraph)
+Rework #133 / ADR 0003 onto LangGraph: StateGraph with typed state, interrupt() HITL with Command(resume), publish only on explicit resume, Postgres checkpointer (thread = draft id), keep the node logic and the /v2/seller/step contract, tests for every edge + restart, a draw_mermaid() diagram in the ADR, and a RAM/image report. Rule: never replace a client-chosen technology; ask instead.
+
+### 2026-12-24: write_ad node (client requirement)
+CLIENT REQUIREMENT (2026-12-24): in BOTH seller paths (A: own details, B: AI suggestion) the AI must also WRITE the ad in good words. Today build_ad() only validates and renders the raw text. Add a LangGraph node write_ad between ad_builder and preview, used by both paths, as part of the LangGraph rework of #133:
+- Input: the validated draft fields (title, category, brand, condition, age, price, location, the seller's raw description, the photo count). Output: a polished title (≤ 70 chars) and description (clear paragraphs plus 3-6 key-spec bullets and a condition note), in English, a friendly marketplace tone, no emojis spam.
+- HARD RULE: never add or change facts. Price, model, storage, age, condition, accessories, location and contact must match the seller's input exactly; no invented specs or warranty claims. Post-check in code: every number in the output must exist in the input, otherwise fall back to the original text.
+- Preview interrupt gets 4 choices: use_ai_text, edit{field,text}, keep_original, rewrite (max 3 rewrites). Store both the original_text and the ai_text on the draft (Backend: add fields ai_title and ai_description, plus text_source = original|ai|edited).
+- Model via the existing GROQ_MODEL client; temperature about 0.4; timeout and fallback to the original text on any LLM error.
+- Tests: a facts-preserved check on 10 messy inputs (Hinglish, typos), the fallback on an LLM error, and each preview choice routes correctly.
+Backend: add the draft fields above. Frontend: the preview card shows the AI version with Use / Edit / Keep original / Rewrite buttons (in the #129 ad builder PR). QA: add test cases for "no new facts added" and the 4 preview choices.
