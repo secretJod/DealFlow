@@ -9,6 +9,7 @@ import { timeAgo } from "../../lib/format";
 import { cn } from "../../lib/cn";
 import { Button, Icon, Skeleton } from "../ui";
 import BotMessage from "./BotMessage";
+import GoogleSignInButton from "../GoogleSignInButton";
 
 const CONVO_KEY = "df-conversation";
 const SUGGESTIONS = ["Find me a road bike under ₹15,000 in Pune", "What should I price my 2-year-old iPhone at?", "What's your return policy?"];
@@ -180,13 +181,10 @@ function AssistantPanel() {
           <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
             <span className="flex h-14 w-14 items-center justify-center rounded-full bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-300"><Icon name="chat" size={26} /></span>
             <div>
-              <p className="text-lg font-semibold text-fg">Log in to chat</p>
+              <p className="text-lg font-semibold text-fg">Sign in to chat</p>
               <p className="mt-1 text-sm text-muted">The assistant keeps your conversations private to your account.</p>
             </div>
-            <div className="flex gap-2">
-              <Button to={`/login?next=${encodeURIComponent(location.pathname)}`} onClick={closeAssistant}>Log in</Button>
-              <Button to="/register" variant="secondary" onClick={closeAssistant}>Sign up</Button>
-            </div>
+            <GoogleSignInButton />
           </div>
         ) : sellerMode === "build" ? (
           <SellerFlow key={sellerSession} onExit={() => setSellerMode(null)} intro="Hi! I'll ask a few quick questions, one at a time, then show you a preview. Nothing goes live until you click Publish." />

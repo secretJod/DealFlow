@@ -1,24 +1,19 @@
 import api from "./client";
 
-// Chat + conversation endpoints (ADR 0002 §1, #22). All require the user's JWT.
-const auth = () => {
-  const token = localStorage.getItem("access_token");
-  return token ? { headers: { Authorization: `Bearer ${token}` } } : {};
-};
-
-
+// Chat + conversation endpoints (ADR 0002 §1, #22). All require the user's JWT,
+// which the shared client attaches from memory (ADR 0004).
 
 /** POST /api/ai/chat/ → { conversation_id, reply, intent, listings[] } */
 export async function sendChat(message, conversationId) {
   const body = { message };
   if (conversationId) body.conversation_id = conversationId;
-  const { data } = await api.post("/api/ai/chat/", body, auth());
+  const { data } = await api.post("/api/ai/chat/", body);
   return data;
 }
 
 /** GET /api/conversations/ → [{ id, title, updated_at, last_message }], newest first */
 export async function listConversations({ signal } = {}) {
-  const { data } = await api.get("/api/conversations/", { ...auth(), signal });
+  const { data } = await api.get("/api/conversations/", { signal });
   return Array.isArray(data) ? data : data.results ?? [];
 }
 
@@ -26,7 +21,7 @@ export async function listConversations({ signal } = {}) {
 export async function getMessages(conversationId, { signal } = {}) {
   const { data } = await api.get(
     `/api/conversations/${encodeURIComponent(conversationId)}/messages/`,
-    { ...auth(), signal },
+    { signal },
   );
   const rows = Array.isArray(data) ? data : data.results ?? [];
   return rows.map((m) => ({

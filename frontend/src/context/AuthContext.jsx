@@ -1,20 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { getAccessToken, onAccessToken } from "../api/client";
+import { googleSignIn, logoutSession, restoreSession } from "../api/auth";
 
-// Single source of truth for the session. Token lives in localStorage
-// ("access_token", unchanged) so existing API helpers keep working.
+// ADR 0004: session = in-memory access token + httpOnly refresh cookie.
+// Nothing auth-related is written to localStorage.
 const AuthContext = createContext(null);
-const TOKEN_KEY = "access_token";
-const USER_KEY = "df-username";
 
-const read = (k) => {
-  try {
-    return localStorage.getItem(k);
-  } catch {
-    return null;
-  }
-};
-
-/** SimpleJWT access tokens carry user_id and exp; decode without verifying (display only). */
+/** SimpleJWT access tokens carry user_id; decode without verifying (display only). */
 function decode(token) {
   try {
     const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
@@ -24,52 +16,63 @@ function decode(token) {
   }
 }
 
-/** Drop tokens that are already expired (checked when read, not during render). */
-function readToken() {
-  const t = read(TOKEN_KEY);
-  const exp = t ? decode(t)?.exp : null;
-  return exp && exp * 1000 < Date.now() ? null : t;
+// Pre-ADR-0004 builds kept the JWT in localStorage: wipe it once so no token lingers.
+try {
+  localStorage.removeItem("access_token");
+  localStorage.removeItem("df-username");
+} catch {
+  /* storage unavailable */
 }
 
 export function AuthProvider({ children }) {
-  const [token, setToken] = useState(readToken);
-  const [username, setUsername] = useState(() => read(USER_KEY));
+  const [token, setToken] = useState(getAccessToken);
+  const [user, setUser] = useState(null);
+  // "loading" until the silent refresh on app load settles.
+  const [status, setStatus] = useState("loading");
 
-  // Another tab logged in/out.
+  // Mirror the token store (login, interceptor refresh, failed refresh, logout).
+  useEffect(
+    () =>
+      onAccessToken((t) => {
+        setToken(t);
+        if (!t) setUser(null);
+      }),
+    [],
+  );
+
+  // Restore the session from the refresh cookie on load.
   useEffect(() => {
-    const onStorage = (e) => {
-      if (e.key === TOKEN_KEY || e.key === null) setToken(readToken());
-      if (e.key === USER_KEY || e.key === null) setUsername(read(USER_KEY));
+    let alive = true;
+    restoreSession().then((data) => {
+      if (!alive) return;
+      if (data?.user) setUser(data.user);
+      setStatus("ready");
+    });
+    return () => {
+      alive = false;
     };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  const login = useCallback((access, name) => {
-    localStorage.setItem(TOKEN_KEY, access);
-    if (name) localStorage.setItem(USER_KEY, name);
-    setToken(access);
-    setUsername(name || null);
+  const loginWithGoogle = useCallback(async (credential) => {
+    const data = await googleSignIn(credential);
+    setUser(data.user || null);
+    return data.user;
   }, []);
 
-  const logout = useCallback(() => {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
-    setToken(null);
-    setUsername(null);
-  }, []);
+  const logout = useCallback(() => logoutSession(), []);
 
   const value = useMemo(() => {
     const claims = token ? decode(token) : null;
     return {
-      token,
       isAuthenticated: Boolean(token),
-      userId: claims?.user_id ?? null,
-      username,
-      login,
+      loading: status === "loading",
+      user,
+      userId: user?.id ?? claims?.user_id ?? null,
+      username: user?.username || user?.email || null,
+      loginWithGoogle,
       logout,
     };
-  }, [token, username, login, logout]);
+  }, [token, user, status, loginWithGoogle, logout]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

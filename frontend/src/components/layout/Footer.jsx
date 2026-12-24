@@ -22,8 +22,6 @@ function Footer() {
         <nav aria-label="Account">
           <h2 className="text-sm font-semibold text-fg">Account</h2>
           <ul className="mt-3 space-y-2 text-sm text-muted">
-            <li><Link to="/login" className="hover:text-fg">Log in</Link></li>
-            <li><Link to="/register" className="hover:text-fg">Create account</Link></li>
           </ul>
         </nav>
       </div>
