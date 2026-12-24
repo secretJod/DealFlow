@@ -44,12 +44,13 @@ graph TD;
 	propose(propose)
 	decide(decide)
 	ad_builder(ad_builder)
+	write_ad(write_ad)
 	preview(preview)
 	publish(publish)
 	__end__([<p>__end__</p>]):::last
 	__start__ --> choose_path;
 	ad_builder -.-> collect_details;
-	ad_builder -.-> preview;
+	ad_builder -.-> write_ad;
 	choose_path -.-> collect_details;
 	collect_details -.-> ad_builder;
 	collect_details -.-> research;
@@ -58,9 +59,11 @@ graph TD;
 	preview -.-> ad_builder;
 	preview -.-> collect_details;
 	preview -.-> publish;
+	preview -.-> write_ad;
 	propose --> decide;
 	research -.-> collect_details;
 	research -.-> propose;
+	write_ad --> preview;
 	publish --> __end__;
 	choose_path -.-> choose_path;
 	collect_details -.-> collect_details;
@@ -79,9 +82,20 @@ graph TD;
 | `research` | reservation: `actions:["reserve_research_attempt"]`, `event:{type:"research"}` | `research` → runs tool `research(details)` (comparables + Tavily); `research_exhausted` → give_up | `propose` / `collect_details` (self price) |
 | `propose` | (none: computes the proposal; the LLM explains the computed numbers) | – | `decide` |
 | `decide` | **proposal decision** | `approve` → price prefilled · `reject{own}` → **self_price** · `reject{retry,text?}` → retry (max 3) · retry when exhausted → **give_up** → self price | `collect_details` / `research` |
-| `ad_builder` | (none: tool `build_ad(fields)` validates and renders the card) | – | `preview` / `collect_details` (missing) |
-| `preview` | **Publish gate** | `publish` → `publish` · `edit{field}` → back to that question · anything else → waits again | `publish` / `collect_details` / `ad_builder` |
+| `ad_builder` | (none: tool `build_ad(fields)` validates and renders the card) | – | `write_ad` / `collect_details` (missing) |
+| `write_ad` | (none: the LLM polishes the title/description for **both paths**; regenerates only when facts change or on rewrite) | – | `preview` |
+| `preview` | **Ad text + Publish gate** | `use_ai_text` · `keep_original` · `edit{field:title|description, text}` → text_source edited · `rewrite` (max 3) → `write_ad` · `edit{field}` → back to that question · `publish` → `publish` · anything else → waits again | `publish` / `write_ad` / `collect_details` / `ad_builder` |
 | `publish` | – | sets `published`; response `actions:["publish_draft"]`, then Django publishes | END |
+
+**write_ad (client requirement 2026-12-24).** Input: the validated draft fields (title, category, brand, condition, age,
+price, location, the seller's raw description, the photo count), never contact numbers. Output: a polished title (≤ 70 chars) and
+a description (paragraphs + 3–6 key-spec bullets + a condition note), English, friendly, no emoji. `GROQ_MODEL`, temperature 0.4,
+8 s timeout, JSON mode. **Hard rule, enforced in code** (`seller/ad_writer.py::check_facts`): every number in the output
+must exist in the input; no new claims (warranty, bill/invoice, box, charger/accessories, original/genuine, unused,
+scratch-free, serviced, negotiable) unless the seller wrote them; no phone numbers, links or emoji. On any violation or
+LLM error, the original text is kept (`ad_status = fallback:<reason>`). Responses carry `ad_text {ai_title, ai_description,
+text_source: original|ai|edited, publish_title, publish_description}`; Django stores `ai_title`, `ai_description`,
+`text_source` on the draft and publishes `publish_title/description` (#108).
 
 **Publish rule:** the `publish` node is reachable **only** from `preview` after an explicit `Command(resume={"type":"publish"})`.
 Django's publish endpoint sends that resume and publishes only if the response contains `publish_draft` (#132).
@@ -89,7 +103,8 @@ Django's publish endpoint sends that resume and publishes only if the response c
 **Typed state** (`SellerState`, TypedDict): `path`, `fields` (draft fields, never phone numbers), `missing_fields`,
 `pending_field`, `research_attempts` (max 3, also enforced by Django), `extra_details`, `last_research` (Estimate),
 `proposal`, `decision` (`approve|reject_self|retry|give_up|researched|edit|publish|published`), `has_phone`,
-`has_whatsapp`, `photos`, `skipped`, `card`, `notice`, `published`.
+`has_whatsapp`, `photos`, `skipped`, `card`, `notice`, `published`, `ai_text`, `edited_text`, `text_source`,
+`rewrites` (max 3), `ad_status`, `ad_facts_key`.
 
 **HTTP contract** (`POST /v2/seller/step`, unchanged for the frontend): Django sends `{user_id, draft_id, thread_id, state?, event}`.
 A new thread runs `graph.invoke(initial_state)` to the first interrupt; otherwise the call is `graph.invoke(Command(resume=event,
