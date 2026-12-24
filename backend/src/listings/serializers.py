@@ -43,14 +43,32 @@ class SellerFieldsMixin(serializers.Serializer):
             raise serializers.ValidationError("Price must be more than ₹0.")
         return value
 
+    # Drafts (#108) may be incomplete; a direct listing create may not.
+    require_listing_fields = True
+    LISTING_REQUIRED = ("title", "description", "price", "category", "location")
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if self.require_listing_fields:
+            creating = self.instance is None
+            missing = {f: "This field is required." for f in self.LISTING_REQUIRED
+                       if (creating or f in attrs) and attrs.get(f) in (None, "")}
+            if missing:
+                raise serializers.ValidationError(missing)
+        return attrs
+
 
 from rest_framework import serializers
 from .models import Listing
+from .validators import validate_listing_image
 
 class ListingSerializer(SellerFieldsMixin, serializers.ModelSerializer):
     owner = serializers.ReadOnlyField(source='owner.username')
     # ADD THIS LINE: It sends the seller's email to React
     seller_email = serializers.ReadOnlyField(source='owner.email') 
+
+    def validate_image(self, value):  # type + size check before Cloudinary (#80)
+        return validate_listing_image(value)
 
     class Meta:
         model = Listing
