@@ -165,3 +165,15 @@ def test_price_stats_median_and_quartiles():
 
 def test_price_stats_empty():
     assert rag.price_stats([]) is None
+
+
+@pytest.mark.skipif(not os.getenv("RUN_MODEL_TESTS"), reason="set RUN_MODEL_TESTS=1 to download the real model")
+def test_real_fastembed_cross_encoder_ranks_relevant_first():
+    model = rag.FastEmbedCrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+    pairs = [("used iphone", "Royal Enfield Classic 350, Bikes, Bengaluru"),
+             ("used iphone", "iPhone 13 128GB blue, Mobiles, Pune"),
+             ("second hand bike", "Royal Enfield Classic 350, Bikes, Bengaluru")]
+    scores = model.predict(pairs)
+    assert len(scores) == 3
+    assert scores[1] > scores[0]
+    assert scores[2] > scores[0]
