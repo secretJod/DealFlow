@@ -23,11 +23,6 @@ export const MAX_RESEARCH_ATTEMPTS = 3;
 export const CONDITIONS = ["New", "Like new", "Good", "Fair", "For parts"];
 const USE_MOCK = import.meta.env.VITE_SELLER_MOCK !== "false";
 
-const authHeaders = () => {
-  const t = localStorage.getItem("access_token");
-  return t ? { Authorization: `Bearer ${t}` } : {};
-};
-
 // ── Mock research node ────────────────────────────────────────────────────
 const BASE_PRICES = { Electronics: 18000, Vehicles: 45000, Furniture: 9000, Fashion: 1500, Properties: 2500000 };
 const CONDITION_FACTOR = { New: 0.9, "Like new": 0.78, Good: 0.62, Fair: 0.45, "For parts": 0.2 };
@@ -94,8 +89,8 @@ export function normalizeEstimate(e, attempt) {
 /** Create or update the server-side draft; returns its id. Contact numbers go here (form field), never to the AI. */
 export async function saveDraft(draft) {
   const body = draftFields(draft);
-  if (draft.id) { await api.patch(`/api/listings/drafts/${draft.id}/`, body, { headers: authHeaders() }); return draft.id; }
-  const { data } = await api.post("/api/listings/drafts/", body, { headers: authHeaders() });
+  if (draft.id) { await api.patch(`/api/listings/drafts/${draft.id}/`, body); return draft.id; }
+  const { data } = await api.post("/api/listings/drafts/", body);
   return data.id;
 }
 
@@ -103,7 +98,7 @@ export async function saveDraft(draft) {
 export async function researchPrice(draft, attempt, { extraDetails } = {}) {
   if (USE_MOCK) return mockResearch(draft, attempt);
   const id = await saveDraft(draft);
-  const { data } = await api.post(`/api/listings/drafts/${id}/research-attempts/`, { extra_details: extraDetails || undefined }, { headers: authHeaders() });
+  const { data } = await api.post(`/api/listings/drafts/${id}/research-attempts/`, { extra_details: extraDetails || undefined });
   return { ...normalizeEstimate(data, attempt), draft_id: id };
 }
 
@@ -120,8 +115,8 @@ export async function publishListing(draft) {
     form.append("contact_consent", consent ? "true" : "false");
     if (consent && draft.phone) form.append("phone", draft.phone);
     if (consent && draft.whatsapp) form.append("whatsapp", draft.whatsapp);
-    await api.patch(`/api/listings/drafts/${id}/`, form, { headers: authHeaders() });
-    const { data } = await api.post(`/api/listings/drafts/${id}/publish/`, {}, { headers: authHeaders() });
+    await api.patch(`/api/listings/drafts/${id}/`, form);
+    const { data } = await api.post(`/api/listings/drafts/${id}/publish/`, {});
     return data;
   }
   return createListing({
@@ -192,8 +187,8 @@ export async function writeAd(draft, variant = 1) {
       // No write_ad event: the graph writes the text on the way to preview (#133). First view → read the
       // draft; Rewrite → {type:"rewrite"} and read response.card. rewrites_left lives inside the card.
       const card = variant > 1
-        ? (await api.post("/api/seller/step", { draft_id: draft.id, event: { type: "rewrite" } }, { headers: authHeaders() })).data.card
-        : (await api.get(`/api/listings/drafts/${draft.id}/`, { headers: authHeaders() })).data;
+        ? (await api.post("/api/seller/step", { draft_id: draft.id, event: { type: "rewrite" } })).data.card
+        : (await api.get(`/api/listings/drafts/${draft.id}/`)).data;
       ai = { ai_title: card?.ai_title, ai_description: card?.ai_description, rewrites_left: card?.rewrites_left };
     }
     if (!ai?.ai_title || !ai?.ai_description) return null;
@@ -209,7 +204,7 @@ export async function writeAd(draft, variant = 1) {
  */
 export async function sendSellerEvent(draftId, event) {
   if (USE_MOCK || !draftId) return null;
-  const { data } = await api.post("/api/seller/step", { draft_id: draftId, event }, { headers: authHeaders() });
+  const { data } = await api.post("/api/seller/step", { draft_id: draftId, event });
   return data;
 }
 
@@ -225,7 +220,7 @@ export async function revealContact(listingId) {
     await new Promise((r) => setTimeout(r, 500));
     return { phone: "+919876543210", whatsapp: "+919876543210", whatsapp_url: "https://wa.me/919876543210", _mock: true };
   }
-  const { data } = await api.get(`/api/listings/${listingId}/contact/`, { headers: authHeaders() });
+  const { data } = await api.get(`/api/listings/${listingId}/contact/`);
   return data;
 }
 

@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { useLocation } from "react-router-dom";
 import { contactFlags, formatPhone, revealContact } from "../api/seller";
 import { chatErrorMessage } from "../api/chat";
 import { useAuth } from "../context/AuthContext";
 import { Button, Icon } from "./ui";
+import GoogleSignInButton from "./GoogleSignInButton";
 
 /**
  * "Show number" + "Chat on WhatsApp". Hidden unless the seller consented (has_phone / has_whatsapp).
@@ -11,14 +11,12 @@ import { Button, Icon } from "./ui";
  */
 function ContactReveal({ listing }) {
   const { isAuthenticated } = useAuth();
-  const location = useLocation();
   const flags = contactFlags(listing);
   const [contact, setContact] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   if (!flags.phone && !flags.whatsapp) return null;
 
-  const loginTo = `/login?next=${encodeURIComponent(location.pathname)}`;
   const fetchContact = async () => {
     if (contact) return contact;
     setLoading(true); setError("");
@@ -38,9 +36,10 @@ function ContactReveal({ listing }) {
 
   if (!isAuthenticated) {
     return (
-      <Button to={loginTo} variant="secondary" size="lg" className="w-full">
-        <Icon name="user" size={18} /> Log in to see the seller's number
-      </Button>
+      <div className="flex flex-col items-center gap-2 rounded-lg border border-border p-3 text-center">
+        <p className="text-sm text-muted">Sign in to see the seller's number</p>
+        <GoogleSignInButton />
+      </div>
     );
   }
   return (

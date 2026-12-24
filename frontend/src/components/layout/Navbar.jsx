@@ -4,6 +4,7 @@ import { useAuth } from "../../context/AuthContext";
 import Button from "../ui/Button";
 import Icon from "../ui/Icon";
 import ThemeToggle from "./ThemeToggle";
+import GoogleSignInButton from "../GoogleSignInButton";
 import { cn } from "../../lib/cn";
 
 export function Logo({ className }) {
@@ -67,8 +68,7 @@ function UserMenu() {
             type="button"
             onClick={() => {
               setOpen(false);
-              logout();
-              navigate("/");
+              logout().then(() => navigate("/"));
             }}
             className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm hover:bg-surface-2"
           >
@@ -123,9 +123,8 @@ function Navbar({ onOpenAssistant }) {
               <div className="hidden md:block"><UserMenu /></div>
             </>
           ) : (
-            <div className="hidden items-center gap-2 md:flex">
-              <Button to="/login" variant="ghost" size="sm">Log in</Button>
-              <Button to="/register" size="sm">Sign up</Button>
+            <div className="hidden items-center md:flex">
+              <GoogleSignInButton size="medium" />
             </div>
           )}
           <button
@@ -162,14 +161,13 @@ function MobileMenu({ isAuthenticated, onOpenAssistant }) {
         <>
           <Link to="/sell" className={item}><Icon name="plus" size={18} /> Sell something</Link>
           <Link to="/profile" className={item}><Icon name="user" size={18} /> My listings</Link>
-          <button type="button" onClick={() => { logout(); navigate("/"); }} className={cn(item, "w-full text-left")}>
+          <button type="button" onClick={() => logout().then(() => navigate("/"))} className={cn(item, "w-full text-left")}>
             <Icon name="logout" size={18} /> Log out
           </button>
         </>
       ) : (
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          <Button to="/login" variant="secondary">Log in</Button>
-          <Button to="/register">Sign up</Button>
+        <div className="mt-2 flex justify-center">
+          <GoogleSignInButton />
         </div>
       )}
     </div>

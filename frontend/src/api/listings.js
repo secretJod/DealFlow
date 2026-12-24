@@ -3,10 +3,6 @@ import api from "./client";
 export const CATEGORIES = ["Electronics", "Vehicles", "Furniture", "Fashion", "Properties"];
 export const CITIES = ["Mumbai", "Delhi", "Bengaluru", "Pune", "Hyderabad", "Chennai", "Kolkata", "Ahmedabad", "Jaipur"];
 
-const authHeaders = () => {
-  const token = localStorage.getItem("access_token");
-  return token ? { Authorization: `Bearer ${token}` } : {};
-};
 const rows = (data) => (Array.isArray(data) ? data : data?.results ?? []);
 
 const matchesFilters = (l, { category, max_price, city }) =>
@@ -67,23 +63,23 @@ const toFormData = (fields) => {
 };
 
 export async function createListing(fields) {
-  const { data } = await api.post("/api/listings/", toFormData(fields), { headers: authHeaders() });
+  const { data } = await api.post("/api/listings/", toFormData(fields));
   return data;
 }
 
 export async function updateListing(id, fields) {
-  const { data } = await api.patch(`/api/listings/${id}/`, toFormData(fields), { headers: authHeaders() });
+  const { data } = await api.patch(`/api/listings/${id}/`, toFormData(fields));
   return data;
 }
 
 export async function deleteListing(id) {
-  await api.delete(`/api/listings/${id}/`, { headers: authHeaders() });
+  await api.delete(`/api/listings/${id}/`);
 }
 
 /** The signed-in user's listings: /api/profile/ (#69), falling back to filtering by owner. */
 export async function getMyListings(username, { signal } = {}) {
   try {
-    const { data } = await api.get("/api/profile/", { headers: authHeaders(), signal });
+    const { data } = await api.get("/api/profile/", { signal });
     return rows(data);
   } catch (err) {
     if (err.response?.status !== 404 || !username) throw err;
