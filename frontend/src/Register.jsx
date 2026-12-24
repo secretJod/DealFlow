@@ -16,7 +16,7 @@ function Register() {
       });
       alert("Registration successful! Now please login.");
       navigate("/login"); // Send them to login page after success
-    } catch (err) {
+    } catch {
       alert("Registration failed. User might already exist.");
     }
   };

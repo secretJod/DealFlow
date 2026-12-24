@@ -32,7 +32,7 @@ function CreateListing() {
     }
 
     try {
-      const res = await api.post(
+      await api.post(
         "/api/listings/",
         data,
         {

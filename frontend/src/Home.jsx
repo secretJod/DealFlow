@@ -22,7 +22,7 @@ function Home() {
     const body = `Hi ${item.owner}, I saw your ad for "${item.title}" on DealFlow and I'd like to buy it for ₹${item.price}. Is it still available?`;
 
     // This opens the user's default email app (Gmail/Outlook/etc.)
-    window.location.href = `mailto:${item.seller_email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    window.location.assign(`mailto:${item.seller_email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`);
   };
 
   return (
