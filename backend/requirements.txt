@@ -1,20 +1,26 @@
 asgiref==3.11.1
 -e file:///Users/karanupadhyay/WorkSpace/DealFlow/backend
 certifi==2026.1.4
+cffi==2.1.1
 charset-normalizer==3.4.4
 cloudinary==1.44.1
+cryptography==51.0.1
 dj-database-url==3.1.0
 django==6.0.2
 django-cloudinary-storage==0.3.0
 django-cors-headers==4.9.0
 djangorestframework==3.16.1
 djangorestframework-simplejwt==5.5.1
+google-auth==2.63.7
 gunicorn==25.1.0
 idna==3.11
 packaging==26.0
 pgvector==0.5.1
 pillow==12.1.1
 psycopg2-binary==2.9.11
+pyasn1-modules==0.4.2
+pyasn1==0.6.5
+pycparser==3.12
 pyjwt==2.11.0
 requests==2.32.5
 six==1.17.0

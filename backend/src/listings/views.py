@@ -58,22 +58,7 @@ class AIChatView(APIView):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-# --- Rest of the views (Register, ListCreate, Detail, Profile) stay the same ---
-# (Keeping them for file completeness)
-class RegisterView(generics.CreateAPIView):
-    queryset = User.objects.all()
-    permission_classes = (permissions.AllowAny,)
-    def post(self, request, *args, **kwargs):
-        username = request.data.get('username')
-        password = request.data.get('password')
-        if not username or not password:
-            return Response({"error": "Username and password required"}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            user = User.objects.create_user(username=username, password=password)
-            return Response({"message": "User created successfully"}, status=status.HTTP_201_CREATED)
-        except IntegrityError:
-            return Response({"error": "This username is already taken."}, status=status.HTTP_400_BAD_REQUEST)
-
+# Password register/login removed: Google Sign-In only (ADR 0004, src/core/google_auth.py).
 class ListingListCreateAPIView(generics.ListCreateAPIView):
     queryset = Listing.objects.all()
     serializer_class = ListingSerializer
