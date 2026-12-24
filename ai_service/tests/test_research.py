@@ -95,7 +95,7 @@ def test_new_price_is_discounted_by_condition():
     pts = R._web_points(provider.search("x price India"), "web_new")
     assert pts[0].price == 50000
     est = R.research({"title": "Phone", "condition": "fair"}, provider=FakeProvider({"Phone price": [
-        web("New", "₹50,000", f"https://n{i}.example") for i in range(3)]}), comparables=comparables_stub([]))
+        web("Phone new", "₹50,000", f"https://n{i}.example") for i in range(3)]}), comparables=comparables_stub([]))
     assert est.suggested == 32500  # 50000 x 0.65
 
 
@@ -106,7 +106,8 @@ def test_too_little_data_returns_no_number_and_asks_for_details():
 
 
 def test_failing_provider_degrades_to_comparables_only():
-    pts = LISTINGS + [R.PricePoint(38000, "listing:7", "iPhone 13", "listing")]
+    # 2 true matches < COMPARABLES_ENOUGH (3), so the web is tried and fails; the estimate uses listings only.
+    pts = LISTINGS
     est = R.research({"title": "iPhone 13"}, provider=FakeProvider(fail=True), comparables=comparables_stub(pts))
     assert est.suggested == 38000
     assert any(e.startswith("web_used") for e in est.errors)
@@ -263,3 +264,53 @@ def test_max_calls_per_attempt_env_caps_web_calls(monkeypatch):
     provider, budget = FakeProvider({"used price": USED}), Budget(True)
     R.research({"title": "iPhone 13"}, provider=provider, comparables=comparables_stub([]), budget=budget)
     assert len(provider.calls) == 1 and budget.asked == [1]
+
+
+# ---- demo bugs (draft 203): loose comparables, skipped Tavily, identical retries ----
+LOOSE = [R.PricePoint(60000, "listing:1", "iPad Pro 11 128GB", "listing"),
+         R.PricePoint(55000, "listing:2", "OnePlus 12 256GB", "listing"),
+         R.PricePoint(52000, "listing:3", "iPhone 14 128GB", "listing"),
+         R.PricePoint(54000, "listing:4", "Apple iPhone 14 Plus", "listing"),
+         R.PricePoint(48000, "listing:5", "iPhone 13 Pro 128GB", "listing"),
+         R.PricePoint(41000, "listing:6", "iPhone 13 256GB", "listing"),
+         R.PricePoint(38000, "listing:7", "Apple iPhone 13 (128 GB) Blue", "listing"),
+         R.PricePoint(36000, "listing:8", "iPhone 13 good condition", "listing", "Mobiles"),
+         R.PricePoint(30000, "listing:9", "iPhone 13 case", "listing", "Accessories")]
+IP13 = {"title": "iPhone 13 128GB", "brand": "Apple", "category": "Mobiles", "condition": "good"}
+
+
+def test_only_same_model_family_and_storage_match():
+    spec = R.match_spec(IP13)
+    kept = [p.source for p in LOOSE if R.is_match(p.title, spec, p.category)]
+    assert kept == ["listing:7", "listing:8"]   # no iPad/OnePlus/iPhone 14/13 Pro/256GB/other category
+
+
+def test_loose_comparables_do_not_skip_tavily():
+    provider = FakeProvider({"used price": [web("Apple iPhone 13 128GB used", "₹37,500", f"https://u{i}.example")
+                                            for i in range(3)]})
+    est = R.research(IP13, provider=provider, comparables=comparables_stub(LOOSE))
+    assert est.usage["web_skipped"] is None and est.usage["web_queries"] == 2
+    assert est.usage["comparables_matched"] == 2 and est.usage["comparables_dropped"] == 7
+    assert all("iPad" not in s["title"] and "14" not in s["title"] for s in est.sources)
+
+
+def test_enough_true_matches_still_skip_the_web_on_first_try():
+    pts = [R.PricePoint(37000 + i * 500, f"listing:{i}", "iPhone 13 128GB", "listing") for i in range(3)]
+    provider = FakeProvider()
+    est = R.research(IP13, provider=provider, comparables=comparables_stub(pts))
+    assert est.usage["web_skipped"] == "enough_comparables" and not provider.calls
+
+
+def test_retry_rephrases_the_query_and_always_tries_the_web():
+    pts = [R.PricePoint(37000 + i * 500, f"listing:{i}", "iPhone 13 128GB", "listing") for i in range(3)]
+    provider = FakeProvider()
+    R.research(IP13, provider=provider, comparables=comparables_stub(pts), attempt=2)
+    assert provider.calls and all(q not in R.build_queries(IP13, 1) for q in provider.calls)
+    assert R.build_queries(IP13, 2) != R.build_queries(IP13, 3)
+
+
+def test_web_pages_for_other_models_are_ignored():
+    provider = FakeProvider({"used price": [web("iPhone 14 128GB used", "₹50,000", "https://a.example"),
+                                            web("Samsung S23 price", "₹45,000", "https://b.example")]})
+    est = R.research(IP13, provider=provider, comparables=comparables_stub([]))
+    assert est.suggested is None and est.sources == []

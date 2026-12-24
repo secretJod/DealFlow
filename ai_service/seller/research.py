@@ -24,7 +24,8 @@ CACHE_MAX = 512
 MIN_PRICE, MAX_PRICE = 100, 100_000_000
 MIN_POINTS = 3
 # Web search has a monthly quota: only search when our own comparables are thin (ADR 0003 §5).
-COMPARABLES_ENOUGH = int(os.getenv("COMPARABLES_ENOUGH", "5"))
+# Only TRUE matches (same model family/variant) count toward skipping the web (demo bugs #1/#2).
+COMPARABLES_ENOUGH = int(os.getenv("COMPARABLES_ENOUGH", "3"))
 MAX_CALLS_PER_ATTEMPT = int(os.getenv("SEARCH_MAX_CALLS_PER_ATTEMPT", "3"))
 
 CONDITION_FACTOR = {"new": 1.0, "like_new": 0.9, "good": 0.8, "fair": 0.65, "poor": 0.5}
@@ -52,6 +53,7 @@ class PricePoint:
     source: str          # url or "listing:ID"
     title: str
     kind: str            # "listing" | "web_used" | "web_new"
+    category: str | None = None
 
 
 @dataclass
@@ -191,11 +193,66 @@ def _round100(x: float) -> int:
 
 
 # --------------------------------------------------------------------------- queries
-def build_queries(details: dict) -> tuple[str, str]:
-    """(used-price query, new-price query). Contact fields are never included."""
+# Each research attempt phrases the web search differently, so a retry can find new prices (demo bug #3).
+QUERY_VARIANTS = [
+    ("{b} used price India", "{b} price India"),
+    ("second hand {b} price OLX Cashify", "{b} resale value India"),
+    ("{b} refurbished price India", "{b} launch price India"),
+]
+
+
+def build_queries(details: dict, attempt: int = 1) -> tuple[str, str]:
+    """(used-price query, new-price query) for this attempt. Contact fields are never included."""
     parts = [details.get(k) for k in ("brand", "title", "variant")]
-    base = " ".join(dict.fromkeys(p.strip() for p in parts if p and str(p).strip()))
-    return f"{base} used price India", f"{base} price India"
+    words = []
+    for p in parts:
+        for w in str(p or "").split():
+            if w.lower() not in {x.lower() for x in words}:
+                words.append(w)
+    base = " ".join(words)
+    used, new = QUERY_VARIANTS[(max(attempt, 1) - 1) % len(QUERY_VARIANTS)]
+    return used.format(b=base), new.format(b=base)
+
+
+# --------------------------------------------------------------------------- matching
+MODIFIERS = {"pro", "max", "plus", "mini", "ultra", "lite", "fe", "air", "prime", "neo", "se", "note", "fold", "flip"}
+STOP = {"used", "new", "second", "hand", "sale", "for", "with", "and", "the", "a", "in", "of", "price", "india",
+        "black", "white", "blue", "red", "green", "gold", "silver", "grey", "gray", "pink", "purple", "midnight",
+        "starlight", "graphite", "colour", "color", "condition", "good", "excellent", "mint", "like", "box", "bill"}
+_STORAGE = re.compile(r"^\d+(gb|tb)$")
+
+
+def _tokens(text: str) -> list[str]:
+    t = re.sub(r"(\d+)\s*(gb|tb)\b", r"\1\2", str(text or "").lower())
+    return re.findall(r"[a-z0-9]+", t)
+
+
+def match_spec(details: dict) -> dict:
+    """What a comparable must share with the item: model numbers, name words, modifiers, storage."""
+    title_toks = _tokens(details.get("title"))
+    brand = set(_tokens(details.get("brand")))
+    all_toks = title_toks + _tokens(details.get("variant"))
+    storage = {t for t in all_toks if _STORAGE.match(t)}
+    numbers = {t for t in title_toks if re.search(r"\d", t) and not _STORAGE.match(t)}
+    words = [t for t in title_toks if t.isalpha() and t not in STOP and t not in MODIFIERS and t not in brand]
+    names = set(words[:1] + words[-1:]) if words else set()
+    return {"numbers": numbers, "names": names, "modifiers": set(all_toks) & MODIFIERS, "storage": storage,
+            "category": (details.get("category") or "").strip().lower()}
+
+
+def is_match(text: str, spec: dict, category: str | None = None) -> bool:
+    """True only for the same model family (and storage, when both sides state one)."""
+    if category and spec["category"] and category.strip().lower() != spec["category"]:
+        return False
+    toks = set(_tokens(text))
+    if not spec["numbers"] <= toks or not spec["names"] <= toks:
+        return False
+    if (toks & MODIFIERS) != spec["modifiers"]:   # iPhone 13 must not match iPhone 13 Pro / iPad Pro
+        return False
+    other_storage = {t for t in toks if _STORAGE.match(t)}
+    if spec["storage"] and other_storage and not (spec["storage"] & other_storage):
+        return False
+    return True
 
 
 def missing_details(details: dict) -> list[str]:
@@ -219,13 +276,16 @@ def search_comparables(query: str, django_url: str | None = None, timeout=COMPAR
         except (TypeError, ValueError):
             continue
         if MIN_PRICE <= price <= MAX_PRICE:
-            points.append(PricePoint(price, f"listing:{row.get('id')}", row.get("title", ""), "listing"))
+            cat = row.get("category") if isinstance(row.get("category"), str) else None
+            points.append(PricePoint(price, f"listing:{row.get('id')}", row.get("title", ""), "listing", cat))
     return points
 
 
-def _web_points(results: list[WebResult], kind: str) -> list[PricePoint]:
+def _web_points(results: list[WebResult], kind: str, spec: dict | None = None) -> list[PricePoint]:
     points = []
     for r in results:
+        if spec is not None and not is_match(r.title, spec):
+            continue
         prices = parse_inr(f"{r.title} {r.snippet}")
         if prices:  # one point per page: its median price, so one noisy page can't dominate
             points.append(PricePoint(int(statistics.median(prices)), r.url, r.title, kind))
@@ -235,15 +295,17 @@ def _web_points(results: list[WebResult], kind: str) -> list[PricePoint]:
 # --------------------------------------------------------------------------- research()
 def research(details: dict, *, provider: SearchProvider | None = None,
              comparables: Callable[[str], list[PricePoint]] | None = None,
-             budget: SearchBudget | None = None) -> Estimate:
-    """Comparables first; web search only when they are thin, within the monthly budget (<= 2 calls)."""
+             budget: SearchBudget | None = None, attempt: int = 1) -> Estimate:
+    """Comparables first; web search when fewer than COMPARABLES_ENOUGH true matches (or on a retry),
+    within the monthly budget (<= 2 calls). Only same-model items are used as prices."""
     provider = provider or default_provider()
     comparables = comparables or search_comparables
     budget = budget or DjangoBudget()
     title = (details.get("title") or "").strip()
     if not title:
         return Estimate(None, None, None, 0, "none", missing=["title"], provider=provider.name)
-    used_q, new_q = build_queries(details)
+    used_q, new_q = build_queries(details, attempt)
+    spec = match_spec(details)
     errors: list[str] = []
     latency: dict[str, int] = {}
     t0 = time.monotonic()
@@ -258,11 +320,13 @@ def research(details: dict, *, provider: SearchProvider | None = None,
         finally:
             latency[stage] = int((time.monotonic() - start) * 1000)
 
-    cmp_points = safe("comparables", comparables, " ".join(filter(None, [details.get("brand"), title])))
+    raw_cmp = safe("comparables", comparables, " ".join(filter(None, [details.get("brand"), title])))
+    cmp_points = [p for p in raw_cmp if is_match(p.title, spec, p.category)]
+    dropped = len(raw_cmp) - len(cmp_points)
     used, new, web_calls, web_skipped = [], [], 0, None
     if provider.name == "none":
         web_skipped = "no_provider"
-    elif len(cmp_points) >= COMPARABLES_ENOUGH:
+    elif len(cmp_points) >= COMPARABLES_ENOUGH and attempt <= 1:   # a retry always broadens to the web
         web_skipped = "enough_comparables"
     else:
         queries = [used_q, new_q][:max(0, MAX_CALLS_PER_ATTEMPT)]
@@ -279,9 +343,9 @@ def research(details: dict, *, provider: SearchProvider | None = None,
                 new = f_new.result() if f_new else []
 
     factor = CONDITION_FACTOR.get(details.get("condition") or "good", 0.8)
-    points = list(cmp_points) + _web_points(used, "web_used")
+    points = list(cmp_points) + _web_points(used, "web_used", spec)
     used_urls = {r.url for r in used}
-    for p in _web_points([r for r in new if r.url not in used_urls], "web_new"):  # a page counts once
+    for p in _web_points([r for r in new if r.url not in used_urls], "web_new", spec):  # a page counts once
         points.append(PricePoint(int(p.price * factor), p.source, p.title, "web_new"))
 
     # Our own listings are the market we sell into: weight them x2.
@@ -289,7 +353,8 @@ def research(details: dict, *, provider: SearchProvider | None = None,
     kept = remove_outliers(weighted)
     missing = missing_details(details)
     latency["total"] = int((time.monotonic() - t0) * 1000)
-    usage = {"latency_ms": latency, "web_queries": web_calls, "web_skipped": web_skipped}
+    usage = {"latency_ms": latency, "web_queries": web_calls, "web_skipped": web_skipped,
+             "comparables_matched": len(cmp_points), "comparables_dropped": dropped, "attempt": attempt}
     if len(set(kept)) == 0 or len(kept) < MIN_POINTS:
         return Estimate(None, None, None, len(points), "none" if not kept else "low",
                         sources=_sources(points, kept), missing=missing,
