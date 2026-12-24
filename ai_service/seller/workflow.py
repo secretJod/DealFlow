@@ -434,6 +434,10 @@ def snapshot_response(snap) -> dict:
             payload = task.interrupts[0].value
             break
     state = {k: v for k, v in values.items() if k not in ("proposal", "notice")}
+    if state.get("fields") is not None:  # Django #146 reads the ad text from state.fields
+        ai = values.get("ai_text") or {}
+        state["fields"] = {**state["fields"], "ai_title": ai.get("title"), "ai_description": ai.get("description"),
+                           "text_source": values.get("text_source", "original")}
     if payload is None:  # graph ended
         if values.get("published"):
             return {"state": {**state, "node": "published"}, "reply": "Your ad is being published.",

@@ -224,3 +224,14 @@ def test_publish_uses_chosen_text_and_still_needs_explicit_resume():
     res = send({"type": "publish"})
     assert res["actions"] == ["publish_draft"]
     assert res["ad_text"]["text_source"] == "original" and res["ad_text"]["publish_title"] == "iPhone 13 128GB"
+
+
+def test_ad_text_mirrored_in_state_fields_for_django():
+    send, state = seller(Writer())
+    res = send(*SELF_FLOW)
+    f = res["state"]["fields"]
+    assert f["ai_title"] == res["card"]["ai_title"] and len(f["ai_title"]) <= 70
+    assert f["text_source"] == "ai" and f["title"] == "iPhone 13 128GB"  # original wording kept
+    res = send({"type": "keep_original"})
+    assert res["state"]["fields"]["text_source"] == "original"
+    assert "ai_title" not in state()["fields"]  # mirror only; graph state stays clean
