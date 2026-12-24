@@ -15,6 +15,7 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from src.listings.views import RegisterView
+from src.core.health import HealthView
 from django.contrib import admin
 from django.urls import path
 from django.urls import path , include
@@ -46,3 +47,6 @@ urlpatterns = _hardened_auth + [
     path('api/register/', RegisterView.as_view(), name='auth_register'),    
     
 ]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+
+# Health check (#76): load balancers and uptime monitors.
+urlpatterns += [path('api/health/', HealthView.as_view(), name='health')]
