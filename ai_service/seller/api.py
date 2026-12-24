@@ -11,7 +11,7 @@ import uuid
 
 from flask import Blueprint, jsonify, request
 
-from . import llm, workflow
+from . import ad_writer, llm, workflow
 
 bp = Blueprint("seller", __name__)
 log = logging.getLogger("seller")
@@ -26,8 +26,10 @@ def get_graph():
         with _lock:
             if _graph is None:
                 saver, _pool = workflow.make_checkpointer()
+                has_llm = bool(os.getenv("GROQ_API_KEY"))
                 _graph = workflow.build_graph(
-                    saver, llm=llm.groq_proposal if os.getenv("GROQ_API_KEY") else None)
+                    saver, llm=llm.groq_proposal if has_llm else None,
+                    writer=ad_writer.groq_writer if has_llm else None)
     return _graph
 
 

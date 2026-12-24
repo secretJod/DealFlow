@@ -6,7 +6,7 @@
   so a seller can come back later and the AI service can restart without losing a conversation.
 * The node logic reuses ``seller.tools`` (validation, build_ad, proposals) and ``seller.research``.
 
-Nodes: choose_path → collect_details ⟲ → research → propose → decide → ad_builder → preview → publish
+Nodes: choose_path → collect_details ⟲ → research → propose → decide → ad_builder → write_ad → preview → publish
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from typing import Any, Callable, Literal, Optional, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
+from . import ad_writer as AW
 from . import research as research_mod
 from . import tools as T
 
@@ -27,7 +28,8 @@ EXHAUSTED_MSG = (f"You've used all {MAX_RESEARCH_ATTEMPTS} research tries for th
                  "Let's set the details and price yourself.")
 FLAG_EVENTS = {"photos_saved", "contact_saved", "research_exhausted"}
 
-Decision = Literal["approve", "reject_self", "retry", "give_up", "researched", "edit", "publish", "published"]
+Decision = Literal["approve", "reject_self", "retry", "give_up", "researched", "edit", "publish", "published",
+                   "rewrite", "text_chosen"]
 
 
 class SellerState(TypedDict, total=False):
@@ -47,12 +49,22 @@ class SellerState(TypedDict, total=False):
     card: Optional[dict]
     notice: str                         # message prepended to the next question
     published: bool
+    # write_ad (client requirement 2026-12-24): AI-written ad text, never new facts
+    ai_text: Optional[dict]             # {"title", "description"} or None (fallback to original)
+    edited_text: Optional[dict]         # seller's own edits of the shown text
+    text_source: Literal["original", "ai", "edited"]
+    rewrites: int                       # max 3
+    ad_status: str                      # ok | none | fallback:<reason>
+    ad_facts_key: Optional[str]         # facts the current ai_text was written from
+    rewrite_requested: bool
 
 
 def initial_state() -> SellerState:
     return {"path": None, "fields": {}, "missing_fields": [], "pending_field": None, "research_attempts": 0,
             "extra_details": [], "last_research": None, "proposal": None, "decision": None, "has_phone": False,
-            "has_whatsapp": False, "photos": 0, "skipped": [], "card": None, "notice": "", "published": False}
+            "has_whatsapp": False, "photos": 0, "skipped": [], "card": None, "notice": "", "published": False,
+            "ai_text": None, "edited_text": None, "text_source": "original", "rewrites": 0, "ad_status": "none",
+            "ad_facts_key": None, "rewrite_requested": False}
 
 
 # --------------------------------------------------------------------------- helpers
@@ -230,15 +242,78 @@ def ad_builder(state: SellerState):
     return {"card": res["card"] if res["ok"] else None, "missing_fields": res["errors"]}
 
 
+def make_write_ad_node(writer: Callable | None):
+    def write_ad(state: SellerState):
+        """Polish title/description for BOTH paths. No interrupt; regenerates only when facts change or on rewrite."""
+        fields, photos = state.get("fields", {}), state.get("photos", 0)
+        key = AW.facts_key(AW.ad_facts(fields, photos))
+        if state.get("ad_facts_key") == key and not state.get("rewrite_requested"):
+            return {}
+        res = AW.write_ad(fields, photos, writer)
+        upd = {"ai_text": res["ai"], "ad_status": res["status"], "ad_facts_key": key, "rewrite_requested": False}
+        if res["ai"] is None:
+            upd["text_source"] = "original" if state.get("text_source") != "edited" else "edited"
+            if res["status"].startswith("fallback"):
+                upd["notice"] = (state.get("notice", "") + " I kept your original text this time.").strip()
+        elif state.get("text_source") != "edited" or state.get("rewrite_requested"):
+            upd["text_source"] = "ai"
+            upd["edited_text"] = None if state.get("rewrite_requested") else state.get("edited_text")
+        return upd
+    return write_ad
+
+
+def shown_text(state) -> dict:
+    src = state.get("text_source", "original")
+    if src == "edited" and state.get("edited_text"):
+        return state["edited_text"]
+    if src == "ai" and state.get("ai_text"):
+        return state["ai_text"]
+    return AW.original_text(state.get("fields", {}))
+
+
+def preview_card(state) -> dict:
+    card = dict(state.get("card") or {})
+    text, orig, ai = shown_text(state), AW.original_text(state.get("fields", {})), state.get("ai_text") or {}
+    card.update(title=text["title"], description=text["description"],
+                original_title=orig["title"], original_description=orig["description"],
+                ai_title=ai.get("title"), ai_description=ai.get("description"),
+                text_source=state.get("text_source", "original"),
+                rewrites_left=AW.MAX_REWRITES - state.get("rewrites", 0))
+    return card
+
+
 def preview(state: SellerState):
+    card = preview_card(state)
+    options = ["publish", "edit"] + (["use_ai_text"] if state.get("ai_text") else []) + ["keep_original"] + \
+              (["rewrite"] if state.get("rewrites", 0) < AW.MAX_REWRITES else [])
     ev = interrupt({"node": "preview",
-                    "reply": _prefix(state, "Here's a preview of your ad. Click **Publish** when you're happy, "
-                                            "or tell me what to change."),
-                    "ui": {"type": "preview", "card": state["card"], "options": ["publish", "edit"]},
-                    "actions": [], "card": state["card"]})
+                    "reply": _prefix(state, "Here's your ad. I polished the wording without changing any facts. "
+                                            "Use it, edit it, keep your original text or ask me to rewrite, "
+                                            "then click **Publish**." if state.get("ai_text") else
+                                     "Here's a preview of your ad. Click **Publish** when you're happy, "
+                                     "or tell me what to change."),
+                    "ui": {"type": "preview", "card": card, "options": options},
+                    "actions": [], "card": card})
     t = ev.get("type")
     if t == "publish":
         return {"decision": "publish", "notice": ""}
+    if t == "use_ai_text" and state.get("ai_text"):
+        return {"text_source": "ai", "decision": "text_chosen", "notice": "Using the AI-written text."}
+    if t == "keep_original":
+        return {"text_source": "original", "decision": "text_chosen", "notice": "Keeping your original text."}
+    if t == "rewrite":
+        if state.get("rewrites", 0) >= AW.MAX_REWRITES:
+            return {"decision": "text_chosen", "notice": f"That was the last of {AW.MAX_REWRITES} rewrites."}
+        return {"rewrites": state.get("rewrites", 0) + 1, "rewrite_requested": True, "decision": "rewrite",
+                "notice": ""}
+    if t == "edit" and ev.get("field") in ("title", "description") and ev.get("text") is not None:
+        text = T._clean(ev["text"]) if ev["field"] == "title" else str(ev["text"]).strip()
+        if T.PHONE_RE.search(text):
+            return {"decision": "text_chosen", "notice": "Please don't put phone numbers in the ad text."}
+        if ev["field"] == "title" and not (3 <= len(text) <= 120):
+            return {"decision": "text_chosen", "notice": "The title should be 3–120 characters."}
+        edited = {**shown_text(state), ev["field"]: text[:2000]}
+        return {"edited_text": edited, "text_source": "edited", "decision": "text_chosen", "notice": "Saved your edit."}
     if t == "edit" and ev.get("field") in T.SELF_FIELDS:
         f = ev["field"]
         fields = {k: v for k, v in state.get("fields", {}).items() if k != f}
@@ -250,7 +325,7 @@ def preview(state: SellerState):
             upd.update(has_phone=False, has_whatsapp=False)
         return upd
     upd = _flag_update(state, ev)
-    return {**upd, "decision": "edit"} if upd else {"notice": "Click **Publish** to list your ad, or tell me which field to edit."}
+    return {**upd, "decision": "edit"} if upd else {"decision": None, "notice": "Click **Publish** to list your ad, or tell me what to change."}
 
 
 def publish(state: SellerState):
@@ -291,7 +366,7 @@ def route_decide(state) -> str:
 
 
 def route_ad(state) -> str:
-    return "preview" if state.get("card") else "collect_details"
+    return "write_ad" if state.get("card") else "collect_details"
 
 
 def route_preview(state) -> str:
@@ -300,10 +375,13 @@ def route_preview(state) -> str:
         return "publish"
     if d == "edit":
         return "collect_details" if next_missing(state) else "ad_builder"
+    if d == "rewrite":
+        return "write_ad"
     return "preview"
 
 
-def build_graph(checkpointer=None, *, research_fn: Callable | None = None, llm: Callable | None = None):
+def build_graph(checkpointer=None, *, research_fn: Callable | None = None, llm: Callable | None = None,
+                writer: Callable | None = None):
     g = StateGraph(SellerState)
     g.add_node("choose_path", choose_path)
     g.add_node("collect_details", collect_details)
@@ -311,6 +389,7 @@ def build_graph(checkpointer=None, *, research_fn: Callable | None = None, llm: 
     g.add_node("propose", make_propose_node(llm))
     g.add_node("decide", decide)
     g.add_node("ad_builder", ad_builder)
+    g.add_node("write_ad", make_write_ad_node(writer))
     g.add_node("preview", preview)
     g.add_node("publish", publish)
     g.add_edge(START, "choose_path")
@@ -319,8 +398,9 @@ def build_graph(checkpointer=None, *, research_fn: Callable | None = None, llm: 
     g.add_conditional_edges("research", route_research, ["research", "propose", "collect_details"])
     g.add_edge("propose", "decide")
     g.add_conditional_edges("decide", route_decide, ["decide", "collect_details", "research"])
-    g.add_conditional_edges("ad_builder", route_ad, ["preview", "collect_details"])
-    g.add_conditional_edges("preview", route_preview, ["preview", "publish", "collect_details", "ad_builder"])
+    g.add_conditional_edges("ad_builder", route_ad, ["write_ad", "collect_details"])
+    g.add_edge("write_ad", "preview")
+    g.add_conditional_edges("preview", route_preview, ["preview", "publish", "collect_details", "ad_builder", "write_ad"])
     g.add_edge("publish", END)
     return g.compile(checkpointer=checkpointer)
 
@@ -357,7 +437,8 @@ def snapshot_response(snap) -> dict:
     if payload is None:  # graph ended
         if values.get("published"):
             return {"state": {**state, "node": "published"}, "reply": "Your ad is being published.",
-                    "ui": {"type": "published"}, "actions": ["publish_draft"], "usage": {}}
+                    "ui": {"type": "published"}, "actions": ["publish_draft"], "usage": {},
+                    "ad_text": ad_text(values)}
         return {"state": {**state, "node": "done"}, "reply": "", "ui": {}, "actions": [], "usage": {}}
     out = {"state": {**state, "node": payload["node"], "pending_field": payload.get("field") or values.get("pending_field")},
            "reply": payload["reply"], "ui": payload.get("ui", {}), "actions": list(payload.get("actions", [])),
@@ -368,7 +449,18 @@ def snapshot_response(snap) -> dict:
         out["proposal"] = {k: v for k, v in out["ui"].items() if k != "type"}
     if out["ui"].get("type") == "preview":
         out["card"] = out["ui"]["card"]
+    out["ad_text"] = ad_text(values)
     return out
+
+
+def ad_text(values) -> dict:
+    """What Django stores on the draft: ai_title/ai_description/text_source (+ the text to publish)."""
+    ai = values.get("ai_text") or {}
+    shown = shown_text(values) if values.get("fields") else {"title": "", "description": ""}
+    return {"ai_title": ai.get("title"), "ai_description": ai.get("description"),
+            "text_source": values.get("text_source", "original"),
+            "publish_title": shown["title"], "publish_description": shown["description"],
+            "status": values.get("ad_status", "none")}
 
 
 # --------------------------------------------------------------------------- checkpointer
