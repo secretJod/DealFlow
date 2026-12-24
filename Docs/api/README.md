@@ -29,6 +29,8 @@
 | DELETE | `/api/listings/{id}/` | JWT ⚠️ | Delete a listing (see known issues) |
 | GET | `/api/search` | none | Hybrid search: semantic + full-text, with filters (#18) |
 | POST | `/api/ai/chat/` | none | Chat with the AI assistant |
+| GET | `/api/conversations/` | JWT | The caller's saved chats, newest first (#22) |
+| GET | `/api/conversations/{id}/messages/` | JWT | Resume a chat: its messages, oldest first (#22) |
 | GET | `/admin/` | Django session | Django admin (not part of the public API) |
 | POST | `:5001/chat` | none | **Internal** Flask endpoint called by Django |
 
@@ -175,6 +177,31 @@ Pipeline details:
 Errors: `{"error": {"code", "message", "request_id"}}` with 400 / 401 / 502 / 503 / 504 (`ai_timeout`).
 
 Env (AI service): `DJANGO_URL` (default `http://127.0.0.1:8000`), `RAG_RETRIEVE_K`=30, `RAG_TOP_N`=5, `RERANK_MODEL`, `RAG_SEARCH_TIMEOUT`=3 s, `RAG_WARMUP`=true (load the re-ranker at boot; requests never wait for it), `AI_DEADLINE_SECONDS`=22, `LLM_ATTEMPT_TIMEOUT_SECONDS`=10, `LLM_MAX_COMPLETION_TOKENS`=700, `GROQ_REASONING_EFFORT`=low, `GROQ_REWRITE_MODEL`, `REWRITE_TIMEOUT_SECONDS`=3, `INTERNAL_API_TOKEN`.
+
+---
+
+## Conversations (#22)
+
+Chats are stored per user in Postgres (`Conversation`, `Message`), so history survives restarts and is never shared between users. Conversation ids are UUID strings; treat them as opaque.
+
+### `GET /api/conversations/`
+JWT required. Returns the caller's conversations that have at least one message, newest first:
+```json
+[{"id": "3f0c…", "title": "first user message, ≤60 chars", "updated_at": "2026-12-09T10:00:00Z",
+  "last_message": "preview of the latest message, ≤80 chars"}]
+```
+
+### `GET /api/conversations/{id}/messages/`
+JWT required. Returns the messages oldest first:
+```json
+[{"id": 812, "role": "user", "content": "…", "listings": [], "created_at": "…"},
+ {"id": 813, "role": "assistant", "content": "… [listing:41]", "listings": [
+   {"id": 41, "title": "…", "price": "12500.00", "image_url": "…", "location": "Pune", "category": "Sports"}],
+  "created_at": "…"}]
+```
+- Assistant messages carry the listing cards they cited. A listing deleted since then is left out.
+- **404** if the id is unknown, malformed, or belongs to another user. We never reveal that someone else's conversation exists.
+- **401** without a token.
 
 ---
 
