@@ -1,0 +1,144 @@
+# Continuous deployment to prod-mac (a self-hosted Mac reached through the Cloudflare Worker dealflow.karanupadhyay1220.workers.dev).
+#
+#   push to main -> CI (ci.yml, GitHub-hosted) passes -> this job runs ON prod-mac:
+#   write env files from the `production` environment secrets -> prod-mac's release manager
+#   (/Users/deploy/prod/bin/deploy-app.sh) copies the commit into releases/<sha>, builds the arm64
+#   images natively, starts them, waits for /api/health/, and rolls back automatically if unhealthy.
+#
+# SECURITY (public repo + self-hosted runner):
+#   - Only `workflow_run` (CI on main, which always runs this file from the default branch) and manual
+#     `workflow_dispatch`. Never add pull_request / pull_request_target here.
+#   - The runner only takes jobs labelled `prod-dealflow` and runs as the non-admin `deploy` user.
+#   - Secrets reach the shell only via `env:`, never interpolated into the script text.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: [self-hosted, prod-dealflow]
+    environment:
+      name: production
+      url: ${{ vars.PUBLIC_ORIGIN }}
+    timeout-minutes: 45
+    steps:
+      - name: Strict guard (confirmed host, user and directory)
+        # Refuse to run anywhere except prod-mac's confirmed production directory, as the
+        # non-admin deploy user, on this app's own runner. The host-side release manager repeats
+        # these checks and also enforces the compose policy (bind mounts, ports, privileges).
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$(id -un)" = deploy ]                  || fail "runner must run as user deploy, not $(id -un)"
+          [ "${PROD_ROOT:-}" = /Users/deploy/prod ] || fail "PROD_ROOT must be /Users/deploy/prod"
+          [ "$RUNNER_NAME" = prod-mac-dealflow ]       || fail "wrong runner: $RUNNER_NAME"
+          case "$GITHUB_WORKSPACE" in /Users/deploy/prod/runners/dealflow/_work/*) ;; *) fail "workspace $GITHUB_WORKSPACE is outside the confirmed runner dir" ;; esac
+          [ -x /Users/deploy/prod/bin/deploy-app.sh ] || fail "release manager missing on this host"
+          echo "guard ok: $RUNNER_NAME as $(id -un), workspace $GITHUB_WORKSPACE"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Write env files (secrets stay in the production environment)
+        env:
+          DJANGO_SECRET_KEY: ${{ secrets.DJANGO_SECRET_KEY }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          INTERNAL_API_TOKEN: ${{ secrets.INTERNAL_API_TOKEN }}
+          CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
+          CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
+          CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
+          ALLOWED_HOSTS: ${{ vars.ALLOWED_HOSTS }}
+          PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
+          SEARCH_PROVIDER: ${{ vars.SEARCH_PROVIDER }}
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          : "${PROD_ROOT:?runner .env must set PROD_ROOT}"
+          for v in DJANGO_SECRET_KEY POSTGRES_PASSWORD GROQ_API_KEY INTERNAL_API_TOKEN; do
+            [ -n "${!v}" ] || { echo "::error::secret $v is not set in the production environment"; exit 1; }
+          done
+          for v in ALLOWED_HOSTS PUBLIC_ORIGIN; do
+            [ -n "${!v}" ] || { echo "::error::variable $v is not set in the production environment"; exit 1; }
+          done
+          [ -n "$GOOGLE_CLIENT_ID" ] && [ -n "$VITE_GOOGLE_CLIENT_ID" ] || echo "::warning::GOOGLE_CLIENT_ID / VITE_GOOGLE_CLIENT_ID not set: Google Sign-In will not work"
+          [ "$GOOGLE_CLIENT_ID" = "$VITE_GOOGLE_CLIENT_ID" ] || echo "::warning::GOOGLE_CLIENT_ID and VITE_GOOGLE_CLIENT_ID differ: every sign-in will fail (aud mismatch)"
+          [ -n "$CLOUDINARY_CLOUD_NAME" ] || echo "::warning::no Cloudinary: uploads are stored in data/dealflow/media"
+          GIT_COMMIT=${SHA:0:12}
+          shared="$PROD_ROOT/apps/dealflow/shared"; mkdir -p "$shared"; umask 077
+          # root.env -> release .env: compose interpolation only (DB password, hosts).
+          {
+            echo "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
+            echo "ALLOWED_HOSTS=${ALLOWED_HOSTS}"
+            echo "PUBLIC_ORIGIN=${PUBLIC_ORIGIN}"
+            echo "VITE_GOOGLE_CLIENT_ID=${VITE_GOOGLE_CLIENT_ID}"
+            echo "GIT_COMMIT=${GIT_COMMIT}"
+          } > "$shared/root.env.new"
+          # backend.env -> deploy/backend.env (Django)
+          {
+            echo "DJANGO_SECRET_KEY=${DJANGO_SECRET_KEY}"
+            echo "INTERNAL_API_TOKEN=${INTERNAL_API_TOKEN}"
+            echo "GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}"
+            echo "CLOUDINARY_CLOUD_NAME=${CLOUDINARY_CLOUD_NAME}"
+            echo "CLOUDINARY_API_KEY=${CLOUDINARY_API_KEY}"
+            echo "CLOUDINARY_API_SECRET=${CLOUDINARY_API_SECRET}"
+            echo "SEARCH_MONTHLY_LIMIT=900"
+            echo "GIT_COMMIT=${GIT_COMMIT}"
+          } > "$shared/backend.env.new"
+          # ai.env -> deploy/ai.env (Flask AI service)
+          {
+            echo "GROQ_API_KEY=${GROQ_API_KEY}"
+            echo "GROQ_MODEL=${GROQ_MODEL:-openai/gpt-oss-120b}"
+            echo "TAVILY_API_KEY=${TAVILY_API_KEY}"
+            echo "SEARCH_PROVIDER=${SEARCH_PROVIDER:-tavily}"
+            echo "TAVILY_SEARCH_DEPTH=basic"
+            echo "INTERNAL_API_TOKEN=${INTERNAL_API_TOKEN}"
+            echo "GIT_COMMIT=${GIT_COMMIT}"
+          } > "$shared/ai.env.new"
+          for f in root backend ai; do mv "$shared/$f.env.new" "$shared/$f.env"; done
+
+      - name: Release (build, start, health check, auto-rollback)
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          /Users/deploy/prod/bin/deploy-app.sh deploy dealflow "$GITHUB_WORKSPACE" "$SHA"
+
+      - name: Public check through the Cloudflare edge
+        env:
+          PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
+        run: |
+          for i in $(seq 1 12); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$PUBLIC_ORIGIN/api/health/" || echo 000)
+            [ "$code" = 200 ] && { echo "public OK"; exit 0; }
+            echo "public check HTTP $code ($i/12)"; sleep 10
+          done
+          echo "::warning::app is healthy on prod-mac but not yet reachable publicly (tunnel/edge); check prodctl urls on prod-mac"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### DealFlow production"
+            echo "- release: \`$(basename "$(readlink "$PROD_ROOT/apps/dealflow/current")")\`"
+            echo "- public: ${{ vars.PUBLIC_ORIGIN }}"
+            echo '```'; tail -n 5 "$PROD_ROOT/apps/dealflow/history.log" 2>/dev/null; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
