@@ -60,6 +60,19 @@ class Listing(models.Model):
     agent_state = models.JSONField(default=dict, blank=True)
     research_attempts = models.PositiveSmallIntegerField(default=0)
 
+    # AI-written ad (#145): the write_ad node's version, alongside the seller's own text.
+    class TextSource(models.TextChoices):
+        ORIGINAL = "original", "Seller's original text"
+        AI = "ai", "AI-written text"
+        EDITED = "edited", "Edited by the seller"
+
+    ai_title = models.CharField(max_length=70, blank=True, default="")
+    ai_description = models.TextField(blank=True, default="")
+    text_source = models.CharField(max_length=16, choices=TextSource.choices, default=TextSource.ORIGINAL)
+    # The seller's own wording, kept when the AI text is applied at publish.
+    original_title = models.CharField(max_length=200, blank=True, default="")
+    original_description = models.TextField(blank=True, default="")
+
     def __str__(self):
         return self.title
 
