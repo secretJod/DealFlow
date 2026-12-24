@@ -30,6 +30,10 @@ jobs:
       DJANGO_SECRET_KEY: ci-only-not-secret
       DATABASE_URL: postgres://dealflow:dealflow@localhost:5432/dealflow_db
       HF_HOME: ${{ github.workspace }}/.hf-cache
+      # fastembed/ONNX model cache, shared by every loader (backend, router, re-ranker)
+      FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.hf-cache/fastembed
+      FASTEMBED_CACHE_DIR: ${{ github.workspace }}/.hf-cache/fastembed
+      EMBEDDING_CACHE_DIR: ${{ github.workspace }}/.hf-cache/fastembed
     defaults:
       run:
         working-directory: backend
@@ -44,13 +48,13 @@ jobs:
         run: |
           grep -v '^-e ' requirements.txt > /tmp/req.txt
           pip install -r /tmp/req.txt
-      - name: Cache HuggingFace models
+      - name: Cache fastembed models
         uses: actions/cache@v4
         with:
           path: .hf-cache
           key: hf-backend-${{ runner.os }}-${{ hashFiles('scripts/ci/hf-models.txt', 'backend/requirements.txt') }}
           restore-keys: hf-backend-${{ runner.os }}-
-      - name: Prefetch HuggingFace models (no-op until backend uses them)
+      - name: Prefetch fastembed models (no-op until backend uses them)
         run: python ../scripts/ci/prefetch_hf_models.py
       - name: Django system check
         run: python manage.py check
@@ -75,6 +79,10 @@ jobs:
     runs-on: ubuntu-latest
     env:
       HF_HOME: ${{ github.workspace }}/.hf-cache
+      # fastembed/ONNX model cache, shared by every loader (backend, router, re-ranker)
+      FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.hf-cache/fastembed
+      FASTEMBED_CACHE_DIR: ${{ github.workspace }}/.hf-cache/fastembed
+      EMBEDDING_CACHE_DIR: ${{ github.workspace }}/.hf-cache/fastembed
       GROQ_API_KEY: ci-dummy-key
     defaults:
       run:
@@ -86,19 +94,17 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: ai_service/requirements.txt
-      - name: Install dependencies (CPU-only torch)
-        run: pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
-      - name: Cache HuggingFace models
+      - name: Install dependencies (fastembed/ONNX, no torch)
+        run: pip install -r requirements.txt
+      - name: Cache fastembed models
         uses: actions/cache@v4
         with:
           path: .hf-cache
           key: hf-ai-${{ runner.os }}-${{ hashFiles('scripts/ci/hf-models.txt', 'ai_service/uv.lock') }}
           restore-keys: hf-ai-${{ runner.os }}-
-      - name: Prefetch HuggingFace models
+      - name: Prefetch fastembed models
         run: python ../scripts/ci/prefetch_hf_models.py
       - name: Import smoke test (router loads encoder from cache)
-        env:
-          HF_HUB_OFFLINE: "1"
         run: python -c "import router, agents, app; print('intent:', router.get_intent('show me bikes'))"
       - name: AI unit tests (pytest)
         run: |

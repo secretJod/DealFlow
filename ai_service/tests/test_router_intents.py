@@ -3,11 +3,28 @@
 Run: cd ai_service && uv run pytest tests/test_router_intents.py
 Skipped when the model/router cannot load (e.g. offline CI).
 """
+import importlib.util
+import pathlib
+
 import pytest
 
 from evals.eval_intents import HOLDOUT_PATH, LABELS_PATH, evaluate, load_examples
 
-router = pytest.importorskip("router", reason="semantic router / encoder model unavailable")
+
+def _load_real_router():
+    """Load router.py from its file, under its own name. Other test modules (test_chat_v2)
+    stub sys.modules["router"] for speed; that stub must not leak into the accuracy tests."""
+    path = pathlib.Path(__file__).resolve().parent.parent / "router.py"
+    spec = importlib.util.spec_from_file_location("router_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:  # model/encoder unavailable (e.g. offline)
+        pytest.skip(f"semantic router / encoder model unavailable: {exc}", allow_module_level=True)
+    return module
+
+
+router = _load_real_router()
 
 
 def test_labelled_set_meets_target():
