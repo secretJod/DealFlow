@@ -1,0 +1,395 @@
+"""AI Seller Assistant as a LangGraph StateGraph (client decision; ADR 0003, #107).
+
+* Every seller decision is a human-in-the-loop ``interrupt()``; Django resumes the thread with
+  ``Command(resume=event)``. Publishing happens only after an explicit ``{"type": "publish"}`` resume.
+* Persistence: a Postgres checkpointer (``langgraph-checkpoint-postgres``), thread_id = ``seller:<draft_id>``,
+  so a seller can come back later and the AI service can restart without losing a conversation.
+* The node logic reuses ``seller.tools`` (validation, build_ad, proposals) and ``seller.research``.
+
+Nodes: choose_path → collect_details ⟲ → research → propose → decide → ad_builder → preview → publish
+"""
+from __future__ import annotations
+
+import logging
+import os
+from typing import Any, Callable, Literal, Optional, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
+
+from . import research as research_mod
+from . import tools as T
+
+log = logging.getLogger("seller.workflow")
+
+MAX_RESEARCH_ATTEMPTS = T.MAX_RESEARCH_ATTEMPTS
+EXHAUSTED_MSG = (f"You've used all {MAX_RESEARCH_ATTEMPTS} research tries for this listing. "
+                 "Let's set the details and price yourself.")
+FLAG_EVENTS = {"photos_saved", "contact_saved", "research_exhausted"}
+
+Decision = Literal["approve", "reject_self", "retry", "give_up", "researched", "edit", "publish", "published"]
+
+
+class SellerState(TypedDict, total=False):
+    path: Optional[Literal["self", "help"]]
+    fields: dict[str, Any]              # draft fields (never phone/whatsapp numbers)
+    missing_fields: list[str]
+    pending_field: Optional[str]        # "details" while a retry waits for more info
+    research_attempts: int              # max 3; Django enforces it too
+    extra_details: list[str]
+    last_research: Optional[dict]       # research.Estimate as dict
+    proposal: Optional[dict]            # {"text", "ui", "usage"}
+    decision: Optional[Decision]
+    has_phone: bool
+    has_whatsapp: bool
+    photos: int
+    skipped: list[str]
+    card: Optional[dict]
+    notice: str                         # message prepended to the next question
+    published: bool
+
+
+def initial_state() -> SellerState:
+    return {"path": None, "fields": {}, "missing_fields": [], "pending_field": None, "research_attempts": 0,
+            "extra_details": [], "last_research": None, "proposal": None, "decision": None, "has_phone": False,
+            "has_whatsapp": False, "photos": 0, "skipped": [], "card": None, "notice": "", "published": False}
+
+
+# --------------------------------------------------------------------------- helpers
+def _prefix(state, text):
+    return f"{state['notice']} {text}".strip() if state.get("notice") else text
+
+
+def _flag_update(state, ev) -> dict | None:
+    """Out-of-band events that can arrive at any interrupt."""
+    t = (ev or {}).get("type")
+    if t == "photos_saved":
+        return {"photos": max(0, int(ev.get("count", 0))), "notice": "Photos saved."}
+    if t == "contact_saved":
+        return {"has_phone": bool(ev.get("phone")), "has_whatsapp": bool(ev.get("whatsapp")),
+                "notice": "Contact details saved."}
+    if t == "research_exhausted":
+        return {"research_attempts": max(state.get("research_attempts", 0), MAX_RESEARCH_ATTEMPTS)}
+    return None
+
+
+def next_missing(state) -> str | None:
+    order = T.SELF_FIELDS if state.get("path") == "self" else T.HELP_FIELDS
+    fields = state.get("fields", {})
+    for f in order:
+        if f == "photos":
+            if state.get("photos", 0) < 1:
+                return f
+        elif f == "contact":
+            if not (state.get("has_phone") or state.get("has_whatsapp")):
+                return f
+        elif f not in fields and not (f in T.OPTIONAL and f in state.get("skipped", [])):
+            return f
+    return None
+
+
+def _ui_for(f):
+    if f == "photos":
+        return {"type": "upload_photos"}
+    if f == "contact":
+        return {"type": "contact_form"}
+    if f == "condition":
+        return {"type": "choices", "options": ["new", "like new", "good", "fair", "poor"]}
+    return {"type": "text", "field": f}
+
+
+def _details_question(state):
+    est = state.get("last_research") or {}
+    missing = [research_mod.ASKABLE[m] for m in est.get("missing", []) if m in research_mod.ASKABLE] or \
+              ["exact model/variant, age, and what's included"]
+    return T.QUESTIONS["details"].format(missing=", ".join(missing))
+
+
+# --------------------------------------------------------------------------- nodes
+def choose_path(state: SellerState):
+    ev = interrupt({"node": "choose_path", "reply": "Do you want to **list it yourself** or should I **help you sell** "
+                                                    "(research a good price first)?",
+                    "ui": {"type": "choices", "options": ["self", "help"]}, "actions": []})
+    if ev.get("type") == "choose" and ev.get("path") in ("self", "help"):
+        return {"path": ev["path"]}
+    return _flag_update(state, ev) or {}
+
+
+def collect_details(state: SellerState):
+    if state.get("pending_field") == "details":
+        ev = interrupt({"node": "collect_details", "reply": _prefix(state, _details_question(state)),
+                        "ui": {"type": "text", "field": "details"}, "actions": []})
+        upd = _flag_update(state, ev)
+        if upd:
+            return upd
+        text = T._clean(ev.get("text"))
+        if T.PHONE_RE.search(text):
+            return {"notice": "Please don't type phone numbers in chat."}
+        extra = list(state.get("extra_details", [])) + ([text[:500]] if text else [])
+        return {"extra_details": extra, "pending_field": None, "notice": ""}
+
+    f = next_missing(state)
+    if f is None:
+        return {"missing_fields": []}
+    ev = interrupt({"node": "collect_details", "field": f, "reply": _prefix(state, T.QUESTIONS[f]),
+                    "ui": _ui_for(f), "actions": []})
+    upd = _flag_update(state, ev)
+    if upd:
+        return upd
+    if f in T.UI_FIELDS or ev.get("type") != "answer":
+        return {"notice": ""}
+    value, error = T.validate(f, ev.get("text"))
+    if error:
+        return {"notice": error}
+    fields = dict(state.get("fields", {}))
+    skipped = list(state.get("skipped", []))
+    if f == "description" and value == "":
+        skipped.append("description")
+    else:
+        fields[f] = value
+        if f == "price":
+            fields["price_source"] = "self"
+    return {"fields": fields, "skipped": skipped, "notice": "", "missing_fields": [f]}
+
+
+def make_research_node(research_fn: Callable):
+    def research(state: SellerState):
+        if state.get("research_attempts", 0) >= MAX_RESEARCH_ATTEMPTS:
+            return {"path": "self", "decision": "give_up", "notice": EXHAUSTED_MSG}
+        # Django reserves an attempt (server-side cap) and resumes with {"type": "research"}.
+        ev = interrupt({"node": "research", "reply": _prefix(state, "Thanks! Let me research the market price…"),
+                        "ui": {"type": "loading"}, "actions": ["reserve_research_attempt"],
+                        "event": {"type": "research"}})
+        if ev.get("type") == "research_exhausted":
+            return {"research_attempts": MAX_RESEARCH_ATTEMPTS, "path": "self", "decision": "give_up",
+                    "notice": EXHAUSTED_MSG}
+        if ev.get("type") not in ("research", "run_research"):
+            return _flag_update(state, ev) or {}
+        details = {k: v for k, v in state.get("fields", {}).items() if k not in ("phone", "whatsapp")}
+        if state.get("extra_details"):
+            details["description"] = " ".join(filter(None, [details.get("description", "")] + state["extra_details"]))
+        est = research_fn(details)
+        est = est.to_dict() if hasattr(est, "to_dict") else est
+        return {"last_research": est, "research_attempts": state.get("research_attempts", 0) + 1,
+                "decision": "researched", "notice": ""}
+    return research
+
+
+def make_propose_node(llm: Callable | None):
+    def propose(state: SellerState):
+        est = state["last_research"]
+        left = MAX_RESEARCH_ATTEMPTS - state.get("research_attempts", 0)
+        options = ["approve", "own"] + (["retry"] if left > 0 else [])
+        if est.get("suggested") is None:
+            missing = ", ".join(research_mod.ASKABLE[m] for m in est.get("missing", []) if m in research_mod.ASKABLE)
+            text = "I couldn't find enough reliable prices for this item yet."
+            if missing and left > 0:
+                text += f" Retry with more detail ({missing}), or set your own price."
+            ui = {"type": "choices", "options": [o for o in options if o != "approve"], "attempts_left": left}
+            usage = {"research": est.get("usage", {}), "llm": "none"}
+        else:
+            text, llm_usage = T.make_proposal(est, state.get("fields", {}), llm)
+            ui = {"type": "proposal", "suggested": est["suggested"], "low": est["low"], "high": est["high"],
+                  "currency": "INR", "confidence": est["confidence"], "sources": est.get("sources", []),
+                  "options": options, "attempts_left": left}
+            usage = {"research": est.get("usage", {}), **llm_usage}
+        return {"proposal": {"text": text, "ui": ui, "usage": usage}, "decision": None}
+    return propose
+
+
+def decide(state: SellerState):
+    p = state["proposal"]
+    ev = interrupt({"node": "decide", "reply": _prefix(state, p["text"]), "ui": p["ui"], "actions": [],
+                    "usage": p.get("usage", {})})
+    t, choice = ev.get("type"), ev.get("choice")
+    exhausted = state.get("research_attempts", 0) >= MAX_RESEARCH_ATTEMPTS
+    est = state.get("last_research") or {}
+    if t == "approve" and est.get("suggested") is not None:
+        fields = {**state.get("fields", {}), "price": est["suggested"], "price_source": "ai_suggested"}
+        return {"fields": fields, "path": "self", "decision": "approve",
+                "notice": f"Great, {T.format_inr(est['suggested'])} it is."}
+    if (t == "reject" and choice == "own") or t == "own":
+        return {"path": "self", "decision": "reject_self", "notice": "No problem, let's set it up your way."}
+    if (t == "reject" and choice == "retry") or t == "retry":
+        if exhausted:
+            return {"path": "self", "decision": "give_up", "notice": EXHAUSTED_MSG}
+        text = T._clean(ev.get("text"))
+        if text and not T.PHONE_RE.search(text):
+            return {"extra_details": list(state.get("extra_details", [])) + [text[:500]], "decision": "retry",
+                    "notice": ""}
+        return {"pending_field": "details", "decision": "retry", "notice": ""}
+    if t == "research_exhausted":
+        return {"research_attempts": MAX_RESEARCH_ATTEMPTS, "path": "self", "decision": "give_up",
+                "notice": EXHAUSTED_MSG}
+    return _flag_update(state, ev) or {}
+
+
+def ad_builder(state: SellerState):
+    res = T.build_ad(state.get("fields", {}), photos=state.get("photos", 0), has_phone=state.get("has_phone", False),
+                     has_whatsapp=state.get("has_whatsapp", False))
+    return {"card": res["card"] if res["ok"] else None, "missing_fields": res["errors"]}
+
+
+def preview(state: SellerState):
+    ev = interrupt({"node": "preview",
+                    "reply": _prefix(state, "Here's a preview of your ad. Click **Publish** when you're happy, "
+                                            "or tell me what to change."),
+                    "ui": {"type": "preview", "card": state["card"], "options": ["publish", "edit"]},
+                    "actions": [], "card": state["card"]})
+    t = ev.get("type")
+    if t == "publish":
+        return {"decision": "publish", "notice": ""}
+    if t == "edit" and ev.get("field") in T.SELF_FIELDS:
+        f = ev["field"]
+        fields = {k: v for k, v in state.get("fields", {}).items() if k != f}
+        upd = {"fields": fields, "decision": "edit", "notice": "", "card": None,
+               "skipped": [s for s in state.get("skipped", []) if s != f]}
+        if f == "photos":
+            upd["photos"] = 0
+        if f == "contact":
+            upd.update(has_phone=False, has_whatsapp=False)
+        return upd
+    upd = _flag_update(state, ev)
+    return {**upd, "decision": "edit"} if upd else {"notice": "Click **Publish** to list your ad, or tell me which field to edit."}
+
+
+def publish(state: SellerState):
+    # Only reachable via an explicit {"type": "publish"} resume at preview. Django does the actual publish
+    # when it sees the "publish_draft" action in the response.
+    return {"published": True, "decision": "published"}
+
+
+# --------------------------------------------------------------------------- edges
+def route_choose(state) -> str:
+    return "collect_details" if state.get("path") else "choose_path"
+
+
+def route_collect(state) -> str:
+    if state.get("pending_field") == "details" or next_missing(state):
+        return "collect_details"
+    if state.get("path") == "help" and "price" not in state.get("fields", {}):
+        return "research"
+    return "ad_builder"
+
+
+def route_research(state) -> str:
+    d = state.get("decision")
+    if d == "researched":
+        return "propose"
+    if d == "give_up":
+        return "collect_details"
+    return "research"
+
+
+def route_decide(state) -> str:
+    d = state.get("decision")
+    if d in ("approve", "reject_self", "give_up"):
+        return "collect_details"
+    if d == "retry":
+        return "collect_details" if state.get("pending_field") == "details" else "research"
+    return "decide"
+
+
+def route_ad(state) -> str:
+    return "preview" if state.get("card") else "collect_details"
+
+
+def route_preview(state) -> str:
+    d = state.get("decision")
+    if d == "publish":
+        return "publish"
+    if d == "edit":
+        return "collect_details" if next_missing(state) else "ad_builder"
+    return "preview"
+
+
+def build_graph(checkpointer=None, *, research_fn: Callable | None = None, llm: Callable | None = None):
+    g = StateGraph(SellerState)
+    g.add_node("choose_path", choose_path)
+    g.add_node("collect_details", collect_details)
+    g.add_node("research", make_research_node(research_fn or (lambda d: research_mod.research(d))))
+    g.add_node("propose", make_propose_node(llm))
+    g.add_node("decide", decide)
+    g.add_node("ad_builder", ad_builder)
+    g.add_node("preview", preview)
+    g.add_node("publish", publish)
+    g.add_edge(START, "choose_path")
+    g.add_conditional_edges("choose_path", route_choose, ["choose_path", "collect_details"])
+    g.add_conditional_edges("collect_details", route_collect, ["collect_details", "research", "ad_builder"])
+    g.add_conditional_edges("research", route_research, ["research", "propose", "collect_details"])
+    g.add_edge("propose", "decide")
+    g.add_conditional_edges("decide", route_decide, ["decide", "collect_details", "research"])
+    g.add_conditional_edges("ad_builder", route_ad, ["preview", "collect_details"])
+    g.add_conditional_edges("preview", route_preview, ["preview", "publish", "collect_details", "ad_builder"])
+    g.add_edge("publish", END)
+    return g.compile(checkpointer=checkpointer)
+
+
+# --------------------------------------------------------------------------- runner
+def thread_config(draft_id) -> dict:
+    return {"configurable": {"thread_id": f"seller:{draft_id}"}}
+
+
+def run_step(graph, draft_id, event: dict, flags: dict | None = None) -> dict:
+    """Map one Django event onto graph.invoke (new thread) or Command(resume=event)."""
+    config = thread_config(draft_id)
+    snap = graph.get_state(config)
+    if not snap.values:  # new thread: run to the first interrupt (choose_path)
+        graph.invoke(initial_state(), config)
+        snap = graph.get_state(config)
+        if event.get("type") not in ("choose",):
+            return snapshot_response(snap)
+    if not snap.next:  # finished (published)
+        return snapshot_response(snap)
+    cmd = Command(resume=event, update=flags) if flags else Command(resume=event)
+    graph.invoke(cmd, config)
+    return snapshot_response(graph.get_state(config))
+
+
+def snapshot_response(snap) -> dict:
+    values = dict(snap.values or {})
+    payload = None
+    for task in snap.tasks or ():
+        if task.interrupts:
+            payload = task.interrupts[0].value
+            break
+    state = {k: v for k, v in values.items() if k not in ("proposal", "notice")}
+    if payload is None:  # graph ended
+        if values.get("published"):
+            return {"state": {**state, "node": "published"}, "reply": "Your ad is being published.",
+                    "ui": {"type": "published"}, "actions": ["publish_draft"], "usage": {}}
+        return {"state": {**state, "node": "done"}, "reply": "", "ui": {}, "actions": [], "usage": {}}
+    out = {"state": {**state, "node": payload["node"], "pending_field": payload.get("field") or values.get("pending_field")},
+           "reply": payload["reply"], "ui": payload.get("ui", {}), "actions": list(payload.get("actions", [])),
+           "usage": dict(payload.get("usage", {}))}
+    if payload.get("event"):
+        out["event"] = payload["event"]
+    if out["ui"].get("type") == "proposal":
+        out["proposal"] = {k: v for k, v in out["ui"].items() if k != "type"}
+    if out["ui"].get("type") == "preview":
+        out["card"] = out["ui"]["card"]
+    return out
+
+
+# --------------------------------------------------------------------------- checkpointer
+def make_checkpointer(url: str | None = None):
+    """Postgres checkpointer on our DB (schema ``langgraph``); in-memory only when no URL is set (dev/tests)."""
+    url = url or os.getenv("SELLER_CHECKPOINT_DB_URL") or os.getenv("DATABASE_URL")
+    if not url:
+        from langgraph.checkpoint.memory import InMemorySaver
+        log.warning("seller checkpointer: no DATABASE_URL, using in-memory (state is lost on restart)")
+        return InMemorySaver(), None
+    import psycopg
+    from langgraph.checkpoint.postgres import PostgresSaver
+    from psycopg.rows import dict_row
+    from psycopg_pool import ConnectionPool
+
+    schema = os.getenv("SELLER_CHECKPOINT_SCHEMA", "langgraph")
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+    pool = ConnectionPool(url, min_size=1, max_size=int(os.getenv("SELLER_CHECKPOINT_POOL", "4")), open=True,
+                          kwargs={"autocommit": True, "prepare_threshold": None, "row_factory": dict_row,
+                                  "options": f"-c search_path={schema}"})
+    saver = PostgresSaver(pool)
+    saver.setup()  # idempotent migrations
+    return saver, pool

@@ -1,44 +1,57 @@
-"""POST /v2/seller/step: internal endpoint called by Django's /api/seller/step proxy (#107, #108)."""
+"""POST /v2/seller/step: internal endpoint behind Django's /api/seller/step proxy (#107, #108).
+
+Same request/response contract as before; each call is one LangGraph invoke/resume on the thread
+``seller:<draft_id>`` (state persisted by the Postgres checkpointer).
+"""
 import logging
 import os
+import threading
 import time
 import uuid
 
 from flask import Blueprint, jsonify, request
 
-from . import graph, llm
+from . import llm, workflow
 
 bp = Blueprint("seller", __name__)
 log = logging.getLogger("seller")
+
+_graph = None
+_lock = threading.Lock()
+
+
+def get_graph():
+    global _graph
+    if _graph is None:
+        with _lock:
+            if _graph is None:
+                saver, _pool = workflow.make_checkpointer()
+                _graph = workflow.build_graph(
+                    saver, llm=llm.groq_proposal if os.getenv("GROQ_API_KEY") else None)
+    return _graph
+
+
+def set_graph(graph):
+    """Tests: inject a graph (e.g. with mocked research/LLM and an in-memory checkpointer)."""
+    global _graph
+    _graph = graph
 
 
 def _error(code, message, http, rid):
     return jsonify({"error": {"code": code, "message": message, "request_id": rid}}), http
 
 
-def _from_django(state, event):
-    """Adapter for Django's proxy shape (#108/PR #132)."""
-    if event.get("type") == "research":
-        event = {**event, "type": "run_research"}
-    if isinstance(state, dict):
-        f = state.get("fields", {})
-        for src, dst in (("has_phone", "has_phone"), ("has_whatsapp", "has_whatsapp")):
-            if src in f:
-                state[dst] = bool(f.pop(src))
-        if "has_photo" in f:
-            state["photos"] = max(state.get("photos", 0), 1 if f.pop("has_photo") else 0)
-    return state, event
-
-
-def _to_django(out):
-    ui = out.get("ui") or {}
-    if "reserve_research_attempt" in out["actions"]:
-        out["event"] = {"type": "research"}
-    if ui.get("type") == "proposal":
-        out["proposal"] = {k: v for k, v in ui.items() if k != "type"}
-    if ui.get("type") == "preview":
-        out["card"] = ui["card"]
-    return out
+def _flags_from_django(state):
+    """Django mirrors has_phone/has_whatsapp/has_photo in state.fields: apply them as a state update."""
+    f = (state or {}).get("fields") or {}
+    flags = {}
+    if "has_phone" in f:
+        flags["has_phone"] = bool(f["has_phone"])
+    if "has_whatsapp" in f:
+        flags["has_whatsapp"] = bool(f["has_whatsapp"])
+    if "has_photo" in f:
+        flags["photos"] = 1 if f["has_photo"] else 0
+    return flags or None
 
 
 @bp.route("/v2/seller/step", methods=["POST"])
@@ -49,19 +62,22 @@ def seller_step():
         return _error("unauthorized", "invalid internal token", 401, rid)
     body = request.get_json(silent=True) or {}
     event = body.get("event")
-    state = body.get("state")
     if not isinstance(event, dict) or not event.get("type"):
         return _error("bad_request", "event.type is required", 400, rid)
-    if state is not None and (not isinstance(state, dict) or state.get("version") != graph.VERSION):
-        return _error("bad_request", "unsupported state", 400, rid)
-    for k in ("phone", "whatsapp"):  # privacy guard (ADR 0003 §6)
-        if isinstance(state, dict):
-            state.get("fields", {}).pop(k, None)
-    state, event = _from_django(state, event)
+    draft_id = body.get("draft_id")
+    if draft_id in (None, ""):
+        return _error("bad_request", "draft_id is required (thread id)", 400, rid)
+    if event["type"] == "run_research":
+        event = {**event, "type": "research"}
+    event = {k: v for k, v in event.items() if k not in ("phone", "whatsapp")}  # privacy guard (ADR 0003 §6)
     start = time.monotonic()
-    result = graph.step(state, event, llm=llm.groq_proposal if os.getenv("GROQ_API_KEY") else None)
-    out = _to_django(result.to_dict())
+    try:
+        out = workflow.run_step(get_graph(), draft_id, event, _flags_from_django(body.get("state")))
+    except Exception:
+        log.exception("seller_step failed rid=%s draft=%s", rid, draft_id)
+        return _error("seller_unavailable", "The selling assistant is temporarily unavailable.", 503, rid)
     out["usage"]["total_ms"] = int((time.monotonic() - start) * 1000)
     out["request_id"] = rid
-    log.info("seller_step rid=%s node=%s event=%s usage=%s", rid, result.state["node"], event["type"], out["usage"])
+    log.info("seller_step rid=%s draft=%s node=%s event=%s usage=%s", rid, draft_id, out["state"].get("node"),
+             event["type"], out["usage"])
     return jsonify(out)
