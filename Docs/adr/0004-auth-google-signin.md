@@ -21,10 +21,10 @@ The client decided that Google Sign-In replaces both login and registration. Dja
    - the `exp`, with a small clock skew allowed (`clock_skew_in_seconds=10`).
 
    On top of that, the view rejects the token unless `email_verified is True`. Any failure returns **401** `{error:{code:"invalid_google_token", ...}}`.
-3. **Account linking.** Find or create the user by the **verified** email, case-insensitively, inside `transaction.atomic()` with `select_for_update`. An existing password account with the same email is linked, which is safe because Google has verified the address. Linked or created users get `set_unusable_password()` unless they are `is_staff`, so staff can still use `/admin/`. Google's `sub` is stored in a `SocialIdentity(user, provider="google", sub)` row with `unique(provider, sub)`. Later logins look the user up by `sub` first, so the account survives an email change on Google's side. The username is derived from the email and made unique.
+3. **Account linking.** Find or create the user by the **verified** email, case-insensitively, inside `transaction.atomic()` with `select_for_update`. An existing password account with the same email is linked, which is safe because Google has verified the address. Linked or created users get `set_unusable_password()` unless they are `is_staff`, so staff can still use `/admin/`. Linking is **by verified email** (client spec). A `sub` column (`SocialIdentity`) is an optional follow-up: email-only linking assumes a Google address is never reassigned to another person, which is acceptable for consumer Gmail at our scale. The username is derived from the email and made unique.
 4. **Our own tokens.** Google proves who the user is once. After that, the API only trusts JWTs that we sign.
    - **Access token:** 15 min. Returned in the JSON body `{access, user}`. The frontend keeps it **in memory only**.
-   - **Refresh token:** 7 days. Sent **only** as a cookie: `refresh_token`, `HttpOnly`, `Secure` (except when `DEBUG`), `SameSite=Lax`, `Path=/api/auth/`. It never appears in a response body.
+   - **Refresh token:** 7 days. Sent **only** as a cookie: `df_refresh`, `HttpOnly`, `Secure` (except when `DEBUG`), `SameSite=Lax`, `Path=/api/auth/`. It never appears in a response body.
    - `ROTATE_REFRESH_TOKENS=True`, `BLACKLIST_AFTER_ROTATION=True`, and `rest_framework_simplejwt.token_blacklist` is added to INSTALLED_APPS.
 5. **Endpoints**
 
@@ -64,7 +64,7 @@ sequenceDiagram
   G-->>B: ID token (JWT, aud=client id)
   B->>D: POST /google/ {credential}
   D->>D: verify sig, aud, iss, exp, email_verified
-  D->>D: find by sub, else by email (link), else create
+  D->>D: find by verified email (link), else create
   D-->>B: 200 {access, user} + Set-Cookie refresh (HttpOnly, Path=/api/auth/)
   Note over B: access token kept in memory only
   B->>D: GET /api/... Authorization: Bearer access
