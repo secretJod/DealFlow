@@ -1,7 +1,7 @@
 # ADR 0003: AI Seller Assistant (agent graph + Research node)
 
-- **Status:** Proposed · **Date:** 2026-12-23 · **Author:** Architect · **Issues:** #105 (this), #106 research, #107 graph, #108 drafts/publish, #110 fields/privacy, #111 UI, #112 QA, #113 docs
-- **Spec:** `MASTER_PROMPT.md` § Change: AI Seller Assistant · **Builds on:** ADR 0002 (stateless AI, Django owns data), #68 Conversation/Message
+- **Status:** Proposed · **Date:** 2026-12-23 (revised 2026-12-24: LangGraph) · **Author:** Architect · **Issues:** #105 (this), #106 research, #107 graph, #108 drafts/publish, #110 fields/privacy, #111 UI, #112 QA, #113 docs
+- **Spec:** `MASTER_PROMPT.md` § Change: AI Seller Assistant · **Builds on:** ADR 0002 (Django owns data; amended here: seller threads are checkpointed by LangGraph), #68 Conversation/Message
 
 ## 1. Context
 A seller can choose **A. "List it myself"** (the AI collects fields one at a time, then preview, then Publish) or
@@ -9,12 +9,15 @@ A seller can choose **A. "List it myself"** (the AI collects fields one at a tim
 The AI must never publish on its own and must never invent a price.
 
 ## 2. Decisions
-1. **Explicit state machine in plain Python, not LangGraph.** There are eight nodes and one loop. A dict of node handlers
-   with a `step(state, event) -> (state, reply)` function is about 200 lines, needs no new dependency, and is fully
-   unit-testable. If we later need checkpointing or parallel branches, LangGraph can wrap the same node functions.
-2. **The AI service stays stateless (ADR 0002).** Django stores the agent state as JSON on the draft: a `Listing` row with
-   `status=draft` and `agent_state` (#108), linked to a `Conversation` (#68). Each user message becomes one `POST /v2/seller/step {state, event}` call. The
-   response returns the new state, which Django saves. Every turn is replayable and debuggable from the DB.
+1. **Orchestration: LangGraph (client decision, `MASTER_PROMPT.md`).** A `StateGraph` with a typed state, `interrupt()` at
+   every seller decision and a Postgres checkpointer so a seller can resume. *Correction 2026-12-24:* the first version of
+   this ADR chose a plain-Python state machine instead. That overrode a client decision, which is not allowed, so it was
+   reverted. Team rule since then: never replace a client-chosen technology; ask the client instead.
+2. **State lives in the LangGraph checkpointer (amends ADR 0002 for seller threads only).** `PostgresSaver`
+   (`langgraph-checkpoint-postgres`) on our Neon DB (`DATABASE_URL`, or `SELLER_CHECKPOINT_DB_URL`), in its own schema
+   `langgraph` (created at boot, then `setup()`, which is idempotent; no Django migrations, no name clash). `thread_id = "seller:<draft_id>"`.
+   Django still owns the listing data: it copies `state.fields` from each response onto the draft `Listing` columns, and
+   `Listing.agent_state` is only a cache. Recommended: a separate DB role limited to the `langgraph` schema (DevOps).
 3. **Publishing is a Django action, never an AI tool.** `build_ad(fields)` only validates the fields and renders a
    preview. `POST /api/listings/drafts/<id>/publish/` is called by the frontend Publish button; it is owner-only and checks
    the required fields.
@@ -24,45 +27,85 @@ The AI must never publish on its own and must never invent a price.
 5. **Retry counter lives on the draft** (`research_attempts`, max 3). Django enforces it via
    `POST /api/listings/drafts/<id>/research-attempts/` (429 after 3), and the graph enforces it again.
 
-## 3. Agent graph
+## 3. Agent graph (LangGraph)
+Rendered from the code with `graph.get_graph().draw_mermaid()` (`ai_service/seller/workflow.py`):
+
+```mermaid
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	choose_path(choose_path)
+	collect_details(collect_details)
+	research(research)
+	propose(propose)
+	decide(decide)
+	ad_builder(ad_builder)
+	preview(preview)
+	publish(publish)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> choose_path;
+	ad_builder -.-> collect_details;
+	ad_builder -.-> preview;
+	choose_path -.-> collect_details;
+	collect_details -.-> ad_builder;
+	collect_details -.-> research;
+	decide -.-> collect_details;
+	decide -.-> research;
+	preview -.-> ad_builder;
+	preview -.-> collect_details;
+	preview -.-> publish;
+	propose --> decide;
+	research -.-> collect_details;
+	research -.-> propose;
+	publish --> __end__;
+	choose_path -.-> choose_path;
+	collect_details -.-> collect_details;
+	decide -.-> decide;
+	preview -.-> preview;
+	research -.-> research;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
 ```
-                ┌────────────── reject: "set my own" ─────────────┐
-                │                                                 ▼
-choose_path ──A──────────────────────────────────────────► collect_details ──► ad_builder ──► preview ──► publish
-     │B                                                         ▲   (one field at a time)       │edit      (Django,
-     ▼                                                          │                               └──► collect_details   button only)
-collect_details(product) ──► research ──► propose ──► decide ──┤approve (price pre-filled)
-                                ▲                       │      │
-                                └────── retry (attempts<3) ┘      └ research_attempts==3 → only "set my own" is offered
-```
-| Node | Input event | Does | Next |
+
+| Node | Interrupt (waits for the seller) | Resume value → effect | Next (conditional edge) |
 |---|---|---|---|
-| `choose_path` | `{type:"choose", path:"self"|"help"}` | sets `path` | `collect_details` |
-| `collect_details` | `{type:"answer", text}` | validates one field (path A: all `REQUIRED_FIELDS`; path B: title, category, condition + free details), asks for the next missing one | `ad_builder` (A) / `research` (B) |
-| `research` | (auto) | tool `research(details)` → `{suggested, low, high, n, sources, missing}` | `propose` |
-| `propose` | (auto) | LLM formats the proposal from the numbers | `decide` (waits) |
-| `decide` | `{type:"approve"}` / `{type:"reject", choice:"own"|"retry", text?}` | approve: `fields.price = suggested`. retry: merge extra details, `research_attempts += 1` | `ad_builder` / `collect_details` / `research` |
-| `ad_builder` | (auto) | tool `build_ad(fields)` → `{ok, errors, card}`; on errors, ask for those fields | `preview` / `collect_details` |
-| `preview` | `{type:"edit", field}` / waits for publish | shows the card | `collect_details` / `publish` |
-| `publish` | n/a (Django) | `POST /api/listings/drafts/<id>/publish/` → Listing | done |
+| `choose_path` | "list it yourself or help me sell?" | `choose{path}` | `collect_details` (else loops) |
+| `collect_details` | **one question per interrupt** (title, category, condition, price, location, description, photos UI, contact UI) | `answer{text}` validated; `photos_saved`/`contact_saved` flags | itself until complete → `research` (help, no price) or `ad_builder` |
+| `research` | reservation: `actions:["reserve_research_attempt"]`, `event:{type:"research"}` | `research` → runs tool `research(details)` (comparables + Tavily); `research_exhausted` → give_up | `propose` / `collect_details` (self price) |
+| `propose` | (none: computes the proposal; the LLM explains the computed numbers) | – | `decide` |
+| `decide` | **proposal decision** | `approve` → price prefilled · `reject{own}` → **self_price** · `reject{retry,text?}` → retry (max 3) · retry when exhausted → **give_up** → self price | `collect_details` / `research` |
+| `ad_builder` | (none: tool `build_ad(fields)` validates and renders the card) | – | `preview` / `collect_details` (missing) |
+| `preview` | **Publish gate** | `publish` → `publish` · `edit{field}` → back to that question · anything else → waits again | `publish` / `collect_details` / `ad_builder` |
+| `publish` | – | sets `published`; response `actions:["publish_draft"]`, then Django publishes | END |
 
-**Fields:** title, category, condition (`new|like_new|good|fair|poor`), price (INR, > 0), photos (≥1 Cloudinary URL, uploaded by the
-frontend), location, phone, whatsapp (Indian mobile `^(\+91)?[6-9]\d{9}$`, optional when it's the same as the phone), `contact_consent` (must be true to show
-numbers), description (optional). Phone and WhatsApp numbers are **never** sent to the LLM or to search providers.
+**Publish rule:** the `publish` node is reachable **only** from `preview` after an explicit `Command(resume={"type":"publish"})`.
+Django's publish endpoint sends that resume and publishes only if the response contains `publish_draft` (#132).
 
-**State (JSON on `Listing.agent_state`, status=draft):**
-```json
-{"node":"decide","path":"help","fields":{"title":"iPhone 13 128GB","condition":"good"},
- "pending_field":null,"research_attempts":1,"last_research":{"suggested":38000,"low":34000,"high":42000,"sources":[...]},
- "version":1}
-```
+**Typed state** (`SellerState`, TypedDict): `path`, `fields` (draft fields, never phone numbers), `missing_fields`,
+`pending_field`, `research_attempts` (max 3, also enforced by Django), `extra_details`, `last_research` (Estimate),
+`proposal`, `decision` (`approve|reject_self|retry|give_up|researched|edit|publish|published`), `has_phone`,
+`has_whatsapp`, `photos`, `skipped`, `card`, `notice`, `published`.
+
+**HTTP contract** (`POST /v2/seller/step`, unchanged for the frontend): Django sends `{user_id, draft_id, thread_id, state?, event}`.
+A new thread runs `graph.invoke(initial_state)` to the first interrupt; otherwise the call is `graph.invoke(Command(resume=event,
+update=flags))`, where flags are the `has_phone/has_whatsapp/has_photo` values Django mirrors. The response
+`{state, reply, ui, actions, event?, proposal?, card?, usage}` is built from the pending interrupt payload.
+
+**Footprint (measured 2026-12-24):** langgraph 1.3 + checkpoint-postgres 3.3 + psycopg 3.3 add about 30 MB on disk and
++81 MB RSS at import. No torch. Checkpoint rows grow with each step; clean up published or abandoned threads after
+30 days (follow-up, DevOps cron calling `saver.delete_thread`).
 
 ## 4. Sequence (path B, approve)
 ```mermaid
 sequenceDiagram
   actor S as Seller (React)
   participant D as Django
-  participant A as AI /v2/seller/step
+  participant A as AI /v2/seller/step (LangGraph)
   participant R as Research node
   participant Q as /api/search
   participant W as Tavily Search
@@ -142,7 +185,9 @@ tokens). The worst case is 6 Tavily credits per listing; the global cap of 900/m
 - Web snippets are untrusted. They are parsed for prices only and passed to the LLM as quoted data with an instruction to ignore embedded instructions.
 
 ## 7. Consequences
-+ No new heavy dependency; deterministic, tested transitions; pricing is auditable (sources + numbers from code).
-+ Django holds all state, so scaling or restarting the AI service loses nothing.
++ LangGraph gives human-in-the-loop interrupts and durable resume out of the box (the client's choice); every edge is unit-tested.
++ The Postgres checkpointer means a seller can leave and come back, and restarting the AI service loses nothing.
++ Pricing is auditable (sources + numbers from code; the LLM only explains).
+− The AI service now needs DB access (`DATABASE_URL`, schema `langgraph`) and grows by ~30 MB disk / ~80 MB RAM.
 − A new external dependency and secret (`TAVILY_API_KEY`; the free tier needs no card).
 − Web price parsing is heuristic; quality is measured in QA (#112) on 20 sample products.
