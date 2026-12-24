@@ -24,7 +24,7 @@ CANDIDATES_PER_RETRIEVER = 100
 
 
 def filtered_listings(category=None, min_price=None, max_price=None, location=None):
-    qs = Listing.objects.all()
+    qs = Listing.objects.filter(status=Listing.Status.PUBLISHED)  # drafts are never searchable
     if category:
         qs = qs.filter(category__iexact=category)
     if min_price is not None:
@@ -105,5 +105,5 @@ def hybrid_search(query, limit=20, **filters):
     rankings.append(fulltext_ranking(query, listings))
 
     fused = reciprocal_rank_fusion(rankings)[:limit]
-    by_id = Listing.objects.select_related("owner").in_bulk([lid for lid, _ in fused])
+    by_id = Listing.objects.filter(status=Listing.Status.PUBLISHED).select_related("owner").in_bulk([lid for lid, _ in fused])
     return [(by_id[lid], score) for lid, score in fused if lid in by_id]

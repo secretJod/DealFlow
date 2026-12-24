@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('listings', '0003_pgvector_listingembedding'),
+        ('listings', '0005_listing_search_vector'),
     ]
 
     operations = [

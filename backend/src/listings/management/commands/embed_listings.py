@@ -12,7 +12,7 @@ class Command(BaseCommand):
         parser.add_argument("--batch-size", type=int, default=64)
 
     def handle(self, *args, force=False, batch_size=64, **options):
-        qs = Listing.objects.order_by("pk")
+        qs = Listing.objects.filter(status=Listing.Status.PUBLISHED).order_by("pk")
         total = qs.count()
         done = 0
         for start in range(0, total, batch_size):

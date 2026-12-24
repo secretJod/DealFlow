@@ -128,7 +128,7 @@ def embed_listings(listings, force=False):
 
 def _embed_listing_id(listing_id):
     try:
-        listing = Listing.objects.filter(pk=listing_id).first()
+        listing = Listing.objects.filter(pk=listing_id, status=Listing.Status.PUBLISHED).first()
         if listing is not None:
             embed_listings([listing])
     except Exception:

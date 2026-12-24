@@ -71,7 +71,7 @@ def listing_card(listing, request=None):
 def hydrate_cards(listing_ids, request=None):
     """Cards for cited ids, in citation order; deleted/unknown ids are dropped."""
     ids = [int(i) for i in listing_ids]
-    found = Listing.objects.in_bulk(ids)
+    found = Listing.objects.filter(status=Listing.Status.PUBLISHED).in_bulk(ids)
     seen, cards = set(), []
     for i in ids:
         if i in found and i not in seen:

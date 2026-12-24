@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('listings', '0004_listing_seller_fields'),
+        ('listings', '0006_listing_seller_fields'),
     ]
 
     operations = [

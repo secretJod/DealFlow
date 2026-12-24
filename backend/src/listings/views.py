@@ -73,7 +73,7 @@ def hydrate_cited_listings(cited_ids, request):
         lid = _as_listing_id(raw)
         if lid is not None and lid not in ids:
             ids.append(lid)
-    by_id = Listing.objects.in_bulk(ids)
+    by_id = Listing.objects.filter(status=Listing.Status.PUBLISHED).in_bulk(ids)
     cards = []
     for lid in ids:
         item = by_id.get(lid)
@@ -197,7 +197,7 @@ class UserProfileView(generics.ListAPIView):
     serializer_class = ListingSerializer
     permission_classes = [permissions.IsAuthenticated]
     def get_queryset(self):
-        return Listing.objects.filter(owner=self.request.user)
+        return Listing.objects.filter(owner=self.request.user, status=Listing.Status.PUBLISHED)  # drafts: /api/listings/drafts/
 
 
 # --- Hybrid search (#18): GET /api/search ---

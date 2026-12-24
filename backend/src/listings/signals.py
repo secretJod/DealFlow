@@ -10,5 +10,7 @@ from .models import Listing
 def embed_listing_on_save(sender, instance, raw=False, **kwargs):
     if raw:  # loaddata fixtures: use `manage.py embed_listings` instead
         return
+    if instance.status != Listing.Status.PUBLISHED:  # drafts are embedded when published
+        return
     listing_id = instance.pk
     transaction.on_commit(lambda: enqueue_listing_embedding(listing_id))
