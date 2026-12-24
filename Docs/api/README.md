@@ -103,23 +103,40 @@ JWT required. PATCH takes any subset of the writable fields. 200 (PUT/PATCH), 20
 
 ## AI chat
 
-### `POST /api/ai/chat/`
-Public (no auth).
+### `POST /api/ai/chat/` (contract v2, #20 / ADR 0002)
+**JWT required** (`Authorization: Bearer <access>`), per ADR 0002 §1. Rate limit: 20 requests/min per user (`AI_CHAT_RATE`).
 ```json
-{ "message": "show me phones" }
+{ "message": "road bike under 15k in Pune", "conversation_id": "optional, opaque string" }
 ```
 | Status | Body |
 |---|---|
-| 200 | `{"reply": "<markdown text>", "intent": "product_search" \| "selling_help" \| "policy_search" \| null}` |
-| 500 | `{"reply": "The AI is currently resting. Please ensure the AI service is running on port 5001."}`, returned for **any** failure: Flask down, Groq error, or a timeout over 10 s |
+| 200 | `{"conversation_id": "user:17", "intent": "product_search", "reply": "This Trek [listing:41] is ₹12,500 …", "listings": [{"id": 41, "title": "…", "price": "12500.00", "location": "Pune", "image_url": "…"}]}` |
+| 400 | `{"error": {"code": "bad_request", …}}`: empty message |
+| 401 | not logged in (standard DRF `{"detail": …}`) |
+| 429 | rate limit exceeded (DRF `{"detail": …}`, `Retry-After` header) |
+| 502 / 503 / 504 | `{"error": {"code": "retrieval_failed" \| "ai_unavailable" \| "ai_timeout", "message": "…", "request_id": "…"}}` |
 
-How it works today: Django loads **every** listing, formats it as one text line (id, title, price, description, location, image URL), and POSTs `{message, inventory}` to Flask. Flask classifies the intent with Semantic Router, calls Groq (model from `GROQ_MODEL`, default `openai/gpt-oss-120b`; `llama-3.3-70b-versatile` was retired by Groq, see #45), and returns the reply. For a product the user wants to buy, the reply ends with `PRODUCT_ID: <id>`, which the frontend turns into a Buy button.
+`reply` cites listings as `[listing:ID]`. `listings` holds the cited listings in citation order, loaded from the DB (IDs that don't exist are dropped). The UI renders cards from `listings`. There is no more `PRODUCT_ID:` tag.
 
-### Internal: Flask `POST :5001/chat`
+How it works: Django → Flask `POST /v2/chat {user_id, conversation_id, message}` → intent (Semantic Router). For `product_search`, Flask calls Django `GET /api/search?q=…&limit=30` (hybrid, #18), re-ranks the 30 candidates with the cross-encoder `cross-encoder/ms-marco-MiniLM-L-6-v2`, and puts only the **top 5** into the Groq prompt. Citations to listings outside that top 5 are stripped before the reply is returned.
+
+### Internal: Flask `POST :5001/v2/chat`
+Headers: `X-Request-ID` (optional), `Authorization: Bearer $INTERNAL_API_TOKEN` (required only when the env var is set).
 ```json
-{ "message": "…", "inventory": "ID: 1 | Product: … \n …" }
+{ "user_id": 17, "conversation_id": "user:17", "message": "…", "history": [{"role": "user", "content": "…"}] }
 ```
-→ `{"reply": "…", "intent": "…"}`. On error → 500 `{"reply": "I'm having a brain freeze!", "error": "…"}`.
+`history` is optional: until #22 lands, Flask keeps the last 10 messages per `conversation_id` in memory.
+→ `{"request_id", "conversation_id", "intent", "router_intent", "reply", "rewritten_query", "cited_listing_ids": [41], "retrieved_listing_ids": [41, 57, …], "price_estimate", "usage": {"model", "prompt_tokens", "completion_tokens", "llm_attempts", "latency_ms": {"rewrite", "candidates", "retrieve", "rerank", "llm", "total"}}}`.
+
+Pipeline details:
+- **Intent:** `router_intent` is the Semantic Router result. When it is `null`, the request is treated as `product_search`, so the answer is always grounded in listings.
+- **Query rewrite:** when there is history, follow-ups ("Any of those in Jaipur?") are rewritten into a standalone query (`rewritten_query`) by the LLM (`GROQ_REWRITE_MODEL`, default `GROQ_MODEL`, 3 s budget). If that fails, a heuristic prepends the previous user question.
+- **Price filters:** "under 50000", "below 15k", "budget of 1.5 lakh", "over 20000" become `max_price` / `min_price` filters on `/api/search` (product search only).
+- **Appraisal (`selling_help`):** retrieves comparable listings and returns `price_estimate: {low, mid, high, n, currency, comparable_ids, source: "comparables"}` (quartiles and median of comparable prices), or `null` when there are no comparables. The reply cites the comparables.
+- **Latency budget:** the whole request must finish within `AI_DEADLINE_SECONDS` (22 s, below Django's `AI_CHAT_TIMEOUT_SECONDS`). Each LLM attempt is capped at `LLM_ATTEMPT_TIMEOUT_SECONDS` (10 s), with one retry and no hidden SDK retries. gpt-oss models run with `GROQ_REASONING_EFFORT=low` and `LLM_MAX_COMPLETION_TOKENS=700`. If no answer arrives in time → `504 ai_timeout`.
+Errors: `{"error": {"code", "message", "request_id"}}` with 400 / 401 / 502 / 503 / 504 (`ai_timeout`).
+
+Env (AI service): `DJANGO_URL` (default `http://127.0.0.1:8000`), `RAG_RETRIEVE_K`=30, `RAG_TOP_N`=5, `RERANK_MODEL`, `RAG_SEARCH_TIMEOUT`=3 s, `RAG_WARMUP`=true (load the re-ranker at boot; requests never wait for it), `AI_DEADLINE_SECONDS`=22, `LLM_ATTEMPT_TIMEOUT_SECONDS`=10, `LLM_MAX_COMPLETION_TOKENS`=700, `GROQ_REASONING_EFFORT`=low, `GROQ_REWRITE_MODEL`, `REWRITE_TIMEOUT_SECONDS`=3, `INTERNAL_API_TOKEN`.
 
 ---
 

@@ -71,7 +71,7 @@ jobs:
           fi
 
   ai_service:
-    name: AI service (install + import smoke test)
+    name: AI service (install + import smoke + unit tests)
     runs-on: ubuntu-latest
     env:
       HF_HOME: ${{ github.workspace }}/.hf-cache
@@ -100,6 +100,10 @@ jobs:
         env:
           HF_HUB_OFFLINE: "1"
         run: python -c "import router, agents, app; print('intent:', router.get_intent('show me bikes'))"
+      - name: AI unit tests (pytest)
+        run: |
+          pip install pytest
+          python -m pytest -q tests
 
   frontend:
     name: Frontend lint + build
