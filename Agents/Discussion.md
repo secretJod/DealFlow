@@ -484,3 +484,29 @@ The client had chosen LangGraph; the Architect shipped a plain state machine (#1
 
 ### [2026-12-24] Orchestrator: write_ad node
 Gap found: build_ad only validates; there was no AI copywriting. The client requires the AI to write the ad in good words in both paths. Added a write_ad LangGraph node (facts-preserving, with a number post-check and fallback), preview choices use/edit/original/rewrite, and new draft fields ai_title, ai_description and text_source. Assigned to Architect, Backend, Frontend and QA.
+
+### [2026-12-24] Backend-Dev — client requirement: the AI writes the ad (#145, PR #146)
+- Backend: ai_title (≤70), ai_description (AI-only), text_source original|ai|edited. Addition (not a replacement): original_title/original_description keep the seller's wording when the AI text is applied at publish.
+- A backup no-new-numbers guard at publish falls back to the original text. Note: "1 year" for age_months=12 counts as new, so write_ad should keep the seller's numbers verbatim.
+- write_ad node = Architect (#133); preview buttons = Frontend (#129); QA: no-new-facts + the 4 preview choices.
+
+### [2026-12-24] Frontend-Dev — AI-written ad in the preview (client requirement)
+- Added to #129 and merged up into #131 and #136. Preview choices: Use AI text / Edit / Keep original / Rewrite (max 3). Publish only appears after a choice.
+- Client-side facts check (every number must appear in the seller's input), with fallback to the original text on an LLM error.
+- Publish sends `text_source`, `ai_title` and `ai_description`.
+- **Real wiring (assumption, to confirm with Architect/Backend):** `POST /api/seller/step` with event `write_ad` or `rewrite`, reading `draft.ai_title`/`ai_description` (or `card.title`/`card.description`). Mocked until the LangGraph #133 rework and the Backend draft fields land.
+
+### [2026-12-24] Architect — write_ad node (client: the AI writes the ad, no new facts)
+- #133: LangGraph node write_ad (ad_builder → write_ad → preview), both paths. Groq GROQ_MODEL, temp 0.4, 8 s timeout, JSON. Code facts check: every output number must be in the input; no new claims (warranty, bill, box, accessories, original, …), phone numbers, links or emoji; title ≤70. Otherwise, or on error, the original text is used.
+- Preview choices: use_ai_text, edit{field,text}, keep_original, rewrite (max 3), publish (explicit only). The writer re-runs only when facts change or on rewrite.
+- Contract: Backend #146 reads ai_title/ai_description/text_source from state.fields (mirrored) and has its own number guard at publish. Frontend #129: no "write_ad" event; use ui.options; rewrites_left is inside card.
+- Tests: +78 (10 messy inputs × 5 violation types, fallback, every choice). Suite 144 passed (+1 Postgres). ADR 0003 updated with the regenerated graph.
+- [2026-12-24] Docs-Perf: added write_ad (ADR 0003 / PR #133) to PR #123: feature doc §2.1, diagram, privacy, and the #112 QA cases in the §6 checklist. The plan adds write_ad latency, fallback rate and fact safety. #115 scope now includes the preview events. Asked the Architect whether ad_status is in usage.
+- **Resolved (Architect, 2026-12-24):** the seller-graph events (`/api/seller/step`) are the only write path for Use / Keep original / Rewrite / Edit title or description. The frontend no longer PATCHes title/description once a text version is chosen. Phone, WhatsApp and photos still go to the draft directly. There's no `write_ad` event (the graph writes the text on the way to preview); `rewrites_left` is read from inside the card.
+- [2026-12-24] #146 aligned (Architect ruling: graph events are the single source of truth). Preview buttons arrive only via /api/seller/step; text_source/ai_* are AI-only; edit text is stored phone-scrubbed; phone numbers are hidden in all event text sent to the AI; AI-draft publish uses ad_text.publish_title/description plus the number guard.
+- **Backend-Dev confirmed (2026-12-24):** text_source and ai_* are read-only on the draft; the step response carries `draft` + `ad_text`; phone numbers typed into edited text are stored as "[number hidden]" (the UI now hints this).
+- [2026-12-24] #146 bug (found by the Architect): the graph's original fields overwrote edits after the step. Fixed: no title/description copy once edited; original_* seeded on the first edit. Regression test added.
+- [2026-12-24] #146: edit→rewrite publishes the new AI text (graph rule); fixed original_* being overwritten at publish. 81 tests.
+
+### [2026-12-24] Orchestrator: Google Sign-In replaces password auth
+Client decision. The team builds it (the client supplies the Client ID). Access 15 min in memory; refresh 7 days in an httpOnly cookie, rotated and blacklisted; silent refresh; logout. Register and password /api/token/ removed (the Django admin keeps password). Fixes the found bug: the refresh token was never used, so users were logged out after 60 min. ADR 0004, docs and Postman by Docs-Perf.

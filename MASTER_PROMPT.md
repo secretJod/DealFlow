@@ -65,3 +65,7 @@ When a user arrives as a **seller**, they get two paths:
 If ask the Ai to help in selling - AI calls the research node - the user will provide the product details - research node will do the research on the basis of given details that what is the value of this product with the provided information - It give the suggestion - price to sell user - approve(loop end and the Ai - call the ad builder tool which will list the user item on the application) , while if the user rejects - so it should have option to choose the self selling details or retry and research will called again for better results 3 tries a user can do
 
 </details>
+
+
+## Change: Authentication (set 2026-12-24)
+Google Sign-In is the only user login (no username/password register). DealFlow issues its own JWTs: access 15 min (kept in memory), refresh 7 days (httpOnly cookie, rotated and blacklisted), silent refresh, logout. The Django admin keeps its password login for staff.
