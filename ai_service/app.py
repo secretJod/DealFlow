@@ -15,6 +15,9 @@ app = Flask(__name__)
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("ai_service")
 
+from seller.api import bp as seller_bp  # noqa: E402  (AI Seller Assistant on LangGraph, #107)
+app.register_blueprint(seller_bp)
+
 # Check if Key is loaded on startup
 print(f"--- 🔑 AI Key Check: {'Loaded' if os.getenv('GROQ_API_KEY') else 'MISSING'} ---")
 

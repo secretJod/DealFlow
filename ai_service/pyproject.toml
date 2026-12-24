@@ -10,6 +10,11 @@ dependencies = [
     "flask-cors>=6.0.2",
     "groq>=1.0.0",
     "gunicorn",
+    # LangGraph + Postgres checkpointer: client decision (ADR 0003)
+    "langgraph>=1.0",
+    "langgraph-checkpoint-postgres>=3.0",
+    "psycopg-pool>=3.2",
+    "psycopg[binary]>=3.2",
     "python-dotenv>=1.2.1",
     # >=0.1.15: CVE floor (#60); no [local] extra: the encoder is fastembed/ONNX (#71), no torch
     "semantic-router>=0.1.15,<0.2",
