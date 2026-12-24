@@ -416,3 +416,49 @@ class PublishGateTests(DraftBase):
         draft_id = self.ai_draft()
         self.assertEqual(self.bob_client.post(f"/api/listings/drafts/{draft_id}/publish/").status_code, 404)
         post.assert_not_called()
+
+
+@mock.patch.dict(os.environ, {"FLASK_AI_URL": "http://ai:5001", "INTERNAL_API_TOKEN": "tok"})
+class SyncResearchAttemptsTests(DraftBase):
+    """Demo fix: a retry that finds nothing new must not spend an attempt (Architect, #133)."""
+
+    def step(self, **body):
+        return self.client.post("/api/seller/step", body, format="json")
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_retry_with_nothing_new_refunds_the_reserved_attempt(self, post):
+        draft_id = self.new_draft()
+        Listing.objects.filter(pk=draft_id).update(research_attempts=1)  # one earlier real research
+        post.return_value = ai_reply({"node": "proposal", "fields": {}, "research_attempts": 1},
+                                     reply="Nothing new found", actions=["sync_research_attempts"])
+        r = self.step(draft_id=draft_id, event={"type": "research"})  # Django reserves attempt #2
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(Listing.objects.get(pk=draft_id).research_attempts, 1)  # refunded
+        self.assertEqual(r.data["draft"]["research_attempts"], 1)
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_sync_is_idempotent_and_cannot_raise_the_count(self, post):
+        draft_id = self.new_draft()
+        Listing.objects.filter(pk=draft_id).update(research_attempts=1)
+        post.return_value = ai_reply({"node": "proposal", "fields": {}, "research_attempts": 3},
+                                     actions=["sync_research_attempts"])
+        self.step(draft_id=draft_id, event={"type": "answer", "text": "ok"})
+        self.step(draft_id=draft_id, event={"type": "answer", "text": "ok"})
+        self.assertEqual(Listing.objects.get(pk=draft_id).research_attempts, 1)
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_without_the_action_a_research_run_keeps_its_attempt(self, post):
+        draft_id = self.new_draft()
+        post.return_value = ai_reply({"node": "proposal", "fields": {}, "research_attempts": 0})
+        self.step(draft_id=draft_id, event={"type": "research"})
+        self.assertEqual(Listing.objects.get(pk=draft_id).research_attempts, 1)
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_help_path_age_is_stored_variant_stays_in_agent_state(self, post):
+        post.return_value = ai_reply({"node": "collect_details",
+                                      "fields": {"age_months": 14, "variant": "128GB"}})
+        draft_id = self.new_draft()
+        self.step(draft_id=draft_id, event={"type": "answer", "text": "14 months, 128GB"})
+        d = Listing.objects.get(pk=draft_id)
+        self.assertEqual(d.age_months, 14)
+        self.assertEqual(d.agent_state["fields"]["variant"], "128GB")

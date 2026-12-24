@@ -32,6 +32,7 @@ PUBLISH_REQUIRED = ("title", "category", "condition", "price", "location", "imag
 AI_WRITABLE_FIELDS = ("title", "description", "category", "location", "condition", "brand",
                       "age_months", "price", "price_source", "ai_title", "ai_description", "text_source")
 RESERVE_ACTION = "reserve_research_attempt"
+SYNC_ATTEMPTS_ACTION = "sync_research_attempts"  # a retry found nothing new: refund (Architect, demo fix)
 PRIVATE_KEYS = {"phone", "whatsapp"}
 
 
@@ -192,6 +193,15 @@ def apply_chosen_text(draft):
         draft.original_title, draft.original_description = draft.title, draft.description
     draft.title = draft.ai_title
     draft.description = draft.ai_description or draft.description
+
+
+def sync_research_attempts(draft, value):
+    """Copy the graph's attempt count (idempotent). It may only LOWER the count: the graph
+    can refund an attempt Django reserved, never spend one Django didn't reserve."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return
+    Listing.objects.filter(pk=draft.pk, research_attempts__gt=value).update(research_attempts=value)
+    draft.refresh_from_db(fields=["research_attempts"])
 
 
 def consume_research_attempt(listing_id, user):
@@ -373,6 +383,8 @@ class SellerStepView(APIView):
                                request_id)
 
         self._save_state(draft, ai)
+        if has_action(ai, SYNC_ATTEMPTS_ACTION):
+            sync_research_attempts(draft, (ai.get("state") or {}).get("research_attempts"))
         return Response({
             "draft_id": draft.pk,
             "node": draft.agent_state.get("node"),
