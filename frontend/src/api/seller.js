@@ -147,8 +147,12 @@ export async function writeAd(draft, variant = 1) {
     let ai;
     if (USE_MOCK) ai = await mockWriteAd(input, variant);
     else {
-      const { data } = await api.post("/api/seller/step", { draft_id: draft.id, event: { type: variant > 1 ? "rewrite" : "write_ad" } }, { headers: authHeaders() });
-      ai = { ai_title: data.draft?.ai_title ?? data.card?.title, ai_description: data.draft?.ai_description ?? data.card?.description };
+      // No write_ad event: the graph writes the text on the way to preview (#133). First view → read the
+      // draft; Rewrite → {type:"rewrite"} and read response.card. rewrites_left lives inside the card.
+      const card = variant > 1
+        ? (await api.post("/api/seller/step", { draft_id: draft.id, event: { type: "rewrite" } }, { headers: authHeaders() })).data.card
+        : (await api.get(`/api/listings/drafts/${draft.id}/`, { headers: authHeaders() })).data;
+      ai = { ai_title: card?.ai_title, ai_description: card?.ai_description, rewrites_left: card?.rewrites_left };
     }
     if (!ai?.ai_title || !ai?.ai_description) return null;
     return factsPreserved(input, { title: ai.ai_title, description: ai.ai_description }) ? ai : null;

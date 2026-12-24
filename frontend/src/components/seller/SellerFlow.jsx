@@ -163,7 +163,7 @@ function SellerFlow({ steps = BUILD_STEPS, initialDraft = {}, intro, onExit, ren
         {!interlude && done && (
           <>
             {!published && <div className="max-w-[85%] rounded-2xl bg-surface-2 px-4 py-2.5 text-sm text-fg">Here's your ad. {ai && !draft.text_source ? <>I've written your ad from your answers. Pick <strong>Use AI text</strong>, edit it, keep your original, or ask for a rewrite.</> : <>Check it, then click <strong>Publish</strong> when you're happy.</>}</div>}
-            <AdPreviewCard draft={draft} imageUrl={imageUrl} ai={ai} writing={writing} rewritesLeft={MAX_REWRITES - rewrites}
+            <AdPreviewCard draft={draft} imageUrl={imageUrl} ai={ai} writing={writing} rewritesLeft={ai?.rewrites_left ?? MAX_REWRITES - rewrites}
               onChooseText={chooseText} onRewrite={rewrite} onPublish={publish} onEdit={() => editFrom("title")} publishing={publishing} published={Boolean(published)} />
             {published && (
               <div className="flex gap-2">
