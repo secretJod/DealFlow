@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { errorMessage } from "../../api/listings";
-import { MAX_REWRITES, formatPhone, publishListing, writeAd } from "../../api/seller";
+import { MAX_REWRITES, formatPhone, publishListing, sendSellerEvent, writeAd } from "../../api/seller";
 import { BUILD_STEPS } from "./steps";
 import { formatPrice } from "../../lib/format";
 import { cn } from "../../lib/cn";
@@ -107,6 +107,13 @@ function SellerFlow({ steps = BUILD_STEPS, initialDraft = {}, intro, onExit, ren
   }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chooseText = (source, edited) => {
+    const event = source === "ai" ? { type: "use_ai_text" } : source === "original" ? { type: "keep_original" } : null;
+    if (event) sendSellerEvent(draft.id, event).catch(() => setError("Couldn't save your choice. Please try again."));
+    else if (edited) {
+      sendSellerEvent(draft.id, { type: "edit", field: "title", text: edited.title })
+        .then(() => sendSellerEvent(draft.id, { type: "edit", field: "description", text: edited.description }))
+        .catch(() => setError("Couldn't save your edit. Please try again."));
+    }
     setDraft((d) => {
       const original = { original_title: d.original_title ?? d.title, original_description: d.original_description ?? d.description ?? "" };
       const base = { ...d, ...original, ai_title: ai?.ai_title, ai_description: ai?.ai_description, text_source: source };
