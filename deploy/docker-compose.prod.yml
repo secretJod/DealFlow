@@ -1,0 +1,177 @@
+# Production overlay for prod-mac, slot 3 (#137). Layered on top of docker-compose.yml:
+#
+#   docker compose -p dealflow -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
+#
+# Platform rules (prod_cred ADDING-AN-APP.md, PORTS.md, docs/07-strict-pipeline.md, AQSPACE guide):
+#   - ONE published port: 127.0.0.1:8300 (gateway). Everything else is internal (no host ports).
+#   - Public URL: https://dealflow.karanupadhyay1220.workers.dev (Cloudflare Worker -> cloudflared
+#     quick tunnel -> 127.0.0.1:8300). dealflow.shares.zrok.io is reserved for later.
+#   - State lives outside the release: ${DF_DATA_DIR} (= /Users/deploy/prod/data/dealflow) for
+#     uploads, named volume for Postgres. Models are baked into the AI image (nothing downloaded).
+#   - Config mounted from the repo is read-only. No privileged, no host network, no Docker socket.
+#   - restart: unless-stopped, mem_limit + cpus, log rotation on every service.
+#   - Images are tagged with the commit so the previous release restarts instantly on rollback.
+#
+# Memory: ceiling 64m + 384m + 768m + 384m = 1.56 GiB (migrate is a one-off that exits before the
+# backend starts). Measured idle: see Docs/deploy/PROD-MAC.md.
+#
+# Startup order: db (healthy) -> migrate (one-off: migrate + embed_listings) -> ai_service (/health)
+# -> backend healthy (/api/health/ needs DB + pgvector + AI) -> gateway. The deploy's health check on
+# 127.0.0.1:8300/api/health/ turns green only when the whole stack is up.
+#
+# Env files are written by .github/workflows/deploy.yml to $PROD_ROOT/apps/dealflow/shared/ and copied
+# into the release by deploy-app.sh: root.env -> .env, backend.env -> deploy/backend.env,
+# ai.env -> deploy/ai.env.
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  # ------------------------------------------------------------------ public entry (slot 3)
+  gateway:
+    build:
+      context: .
+      dockerfile: deploy/gateway.Dockerfile
+      args:
+        VITE_GOOGLE_CLIENT_ID: "${VITE_GOOGLE_CLIENT_ID:-}"   # from root.env (deploy.yml)
+    image: "dealflow-gateway:${GIT_SHA:?GIT_SHA must be set}"
+    restart: unless-stopped
+    mem_limit: 64m
+    cpus: 0.5
+    ports:
+      - "127.0.0.1:8300:8080"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/dealflow.conf:ro
+      - ${DF_DATA_DIR:?DF_DATA_DIR must be set}/media:/srv/media:ro
+    depends_on:
+      backend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/gateway-health"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    networks: [app]
+    logging: *logging
+
+  # ------------------------------------------------------------------ Django (gunicorn, 1 worker x 8 threads)
+  backend:
+    image: "dealflow-backend:${GIT_SHA:?GIT_SHA must be set}"
+    restart: unless-stopped
+    mem_limit: 384m
+    cpus: 1.0
+    command: !reset null        # the image CMD: gunicorn gthread, WEB_CONCURRENCY x GUNICORN_THREADS
+    env_file: [deploy/backend.env]
+    environment: !override
+      DJANGO_DEBUG: "False"
+      DATABASE_URL: "postgres://dealflow:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/dealflow_db"
+      # Public hosts (comma list) + loopback (the release manager's health check calls 127.0.0.1:8300).
+      DJANGO_ALLOWED_HOSTS: "${ALLOWED_HOSTS:?ALLOWED_HOSTS must be set},127.0.0.1,localhost"
+      CORS_ALLOWED_ORIGINS: "${PUBLIC_ORIGIN:?PUBLIC_ORIGIN must be set}"   # also CSRF_TRUSTED_ORIGINS
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN}"   # Google auth (#155): credentialed CORS only for this origin
+      FLASK_AI_URL: http://ai_service:5001/chat
+      HEALTH_REQUIRE_AI: "True"
+      AI_CHAT_TIMEOUT_SECONDS: "25"      # below gunicorn --timeout 40
+      # Decided 2026-12-24 (minimum RAM): 1 worker x 8 threads in 384m. Django is I/O-bound, and each
+      # worker would hold its own bge copy (~130 MB) once /api/search embeds queries (#65).
+      WEB_CONCURRENCY: "1"
+      GUNICORN_THREADS: "8"
+    ports: !reset []
+    volumes: !override
+      - ${DF_DATA_DIR}/media:/app/media
+    depends_on: !override
+      migrate: { condition: service_completed_successfully }
+      ai_service: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/api/health/', headers={'Host': 'localhost'}), timeout=5)"]
+      interval: 15s
+      timeout: 8s
+      retries: 4
+      start_period: 20s
+    networks: [app, data]
+    logging: *logging
+
+  # ------------------------------------------------------------------ one-off: schema + embeddings
+  # Runs on every release before the backend starts, then exits. embed_listings is idempotent and
+  # only exists once #64 is merged; until then it is skipped.
+  migrate:
+    build: ./backend
+    image: "dealflow-backend:${GIT_SHA:?GIT_SHA must be set}"
+    restart: "no"
+    mem_limit: 384m
+    cpus: 1.0
+    command: >-
+      sh -c "python manage.py migrate --noinput &&
+      if python manage.py help embed_listings >/dev/null 2>&1;
+      then python manage.py embed_listings; else echo 'embed_listings not available yet, skipping'; fi"
+    env_file: [deploy/backend.env]
+    environment:
+      DJANGO_DEBUG: "False"
+      DATABASE_URL: "postgres://dealflow:${POSTGRES_PASSWORD}@db:5432/dealflow_db"
+      DJANGO_ALLOWED_HOSTS: "${ALLOWED_HOSTS},127.0.0.1,localhost"
+      CORS_ALLOWED_ORIGINS: "${PUBLIC_ORIGIN}"
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN}"
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [data, app]
+    logging: *logging
+
+  # ------------------------------------------------------------------ AI service (Flask, gunicorn, ONNX)
+  ai_service:
+    image: "dealflow-ai:${GIT_SHA:?GIT_SHA must be set}"
+    restart: unless-stopped
+    mem_limit: 768m
+    cpus: 1.5
+    env_file: [deploy/ai.env]
+    environment: !override
+      FLASK_DEBUG: "False"
+      PORT: "5001"
+      DJANGO_URL: http://backend:8000
+      OMP_NUM_THREADS: "2"           # ONNX Runtime: 2 threads is plenty for single-query embeddings
+      # Seller assistant (LangGraph, #133): checkpoints in schema `langgraph` of the stack's own
+      # Postgres (created at boot, idempotent). Pool of 4; db allows 30 connections.
+      SELLER_CHECKPOINT_DB_URL: "postgres://dealflow:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/dealflow_db"
+      SELLER_CHECKPOINT_POOL: "4"
+    ports: !reset []
+    volumes: !reset []               # models are baked into the image
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:5001/health', timeout=5)"]
+      interval: 15s
+      timeout: 8s
+      retries: 4
+      start_period: 60s
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [app, data]
+    logging: *logging
+
+  # ------------------------------------------------------------------ Postgres + pgvector (small)
+  db:
+    restart: unless-stopped
+    mem_limit: 384m
+    cpus: 1.0
+    shm_size: 64m
+    command: >-
+      postgres -c shared_buffers=64MB -c effective_cache_size=192MB -c work_mem=4MB
+      -c maintenance_work_mem=64MB -c max_connections=30 -c wal_buffers=4MB
+    environment: !override
+      POSTGRES_USER: dealflow
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}"
+      POSTGRES_DB: dealflow_db
+    ports: !reset []
+    volumes: !override
+      - pgdata:/var/lib/postgresql/data
+    networks: [data]
+    logging: *logging
+
+  # ------------------------------------------------------------------ dev only
+  frontend:
+    profiles: [dev]           # the gateway serves the built frontend in production
+
+networks:
+  app: {}
+  data:
+    internal: true            # Postgres has no route outside its stack
+
+volumes:
+  pgdata: {}

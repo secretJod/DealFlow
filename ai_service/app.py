@@ -168,6 +168,9 @@ if os.getenv("RAG_WARMUP", "true").strip().lower() in ("1", "true", "yes", "on")
 from health import bp as health_bp  # noqa: E402  (issue #76)
 app.register_blueprint(health_bp)
 
+from health import bp as health_bp  # noqa: E402  (issue #76)
+app.register_blueprint(health_bp)
+
 if __name__ == "__main__":
     # Using 0.0.0.0 makes it listen on all local addresses
     app.run(

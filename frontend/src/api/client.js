@@ -1,7 +1,8 @@
 import axios from "axios";
 
 // Single source for the backend URL. Set VITE_API_URL in frontend/.env (see .env.example).
-export const API_URL = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+// Empty string = same origin (production behind the gateway, #137); unset = local dev default.
+export const API_URL = (import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
 
 // ADR 0004: the access token lives IN MEMORY only (never localStorage). The refresh
 // token is an httpOnly cookie scoped to /api/auth/, so every request sends credentials.

@@ -6,7 +6,8 @@ import multiprocessing
 import os
 
 bind = f"0.0.0.0:{os.getenv('PORT', '8000')}"
-workers = int(os.getenv("WEB_CONCURRENCY", min(multiprocessing.cpu_count() * 2 + 1, 4)))
+# Default 1: one fastembed/ONNX model copy per worker; prod budget is 1 worker (orchestrator decision, #139).
+workers = int(os.getenv("WEB_CONCURRENCY", "1"))
 threads = int(os.getenv("GUNICORN_THREADS", "4"))  # the AI chat call waits on I/O
 worker_class = "gthread"
 # Must be above AI_CHAT_TIMEOUT_SECONDS (25) so slow chats get the friendly error, not a killed worker.
