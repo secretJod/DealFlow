@@ -58,7 +58,7 @@ async function mockResearch(draft, attempt) {
     ],
     sources: [
       { title: `3 similar listings on DealFlow`, url: `/?q=${encodeURIComponent(draft.title || "")}`, kind: "dealflow" },
-      { title: `Web results: ${draft.title || "this item"}`, url: `https://search.brave.com/search?q=${q}`, kind: "web" },
+      { title: `Web results: ${draft.title || "this item"}`, url: `https://www.google.com/search?q=${q}`, kind: "web" /* mock only; real sources come from Tavily via the research node */ },
     ],
     attempt,
     attempts_left: MAX_RESEARCH_ATTEMPTS - attempt,
