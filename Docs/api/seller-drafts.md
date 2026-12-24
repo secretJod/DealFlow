@@ -23,3 +23,15 @@ All endpoints need JWT. Another user's draft is a **404**.
   - An attempt is refunded if the AI call fails.
 - The response also passes through `ui`, `usage` and `request_id`. UI events such as `contact_saved{phone:bool, whatsapp:bool}` pass through unchanged (booleans only, never numbers).
 - Errors: 504 `ai_timeout` and 503 `ai_unavailable`, each with a friendly `reply`. The timeout comes from `AI_CHAT_TIMEOUT_SECONDS` (25).
+
+## AI-written ad (#145, client requirement 2026-12-24)
+The LangGraph `write_ad` node (AI service) writes a polished title (≤ 70 chars) and description in both seller paths. Django stores:
+
+| Field | Who writes it | Notes |
+|---|---|---|
+| `title`, `description` | seller (and the collect step) | The seller's own text until publish. `edit{field,text}` → the frontend PATCHes it with `text_source:"edited"`. |
+| `ai_title` (≤ 70), `ai_description` | **AI only**, via `state.fields` on `/api/seller/step` | Read-only for clients. |
+| `text_source` | seller (PATCH) or AI | `original` \| `ai` \| `edited`. `ai` needs AI text present (else 400). |
+| `original_title`, `original_description` | Django at publish | The seller's wording, kept when the AI text is applied. |
+
+**Publish:** with `text_source=ai`, the AI text becomes the public title/description and the seller's text moves to `original_*`. **No-new-facts guard:** every number in the AI text must appear in the seller's input (text, price, age, brand, location, category; `38,000` = `38000`). If not, Django logs it, publishes the seller's original text and sets `text_source=original`. This backs up the same check in `write_ad`.

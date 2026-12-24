@@ -21,6 +21,7 @@ from rest_framework.views import APIView
 from .models import Listing
 from .serializers import ListingSerializer, SellerFieldsMixin
 from .validators import validate_listing_image
+from .ad_facts import invented_numbers
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,7 @@ MAX_RESEARCH_ATTEMPTS = 3
 PUBLISH_REQUIRED = ("title", "category", "condition", "price", "location", "image", "phone")
 # Fields the AI may fill. Never phone/whatsapp/status/owner/consent.
 AI_WRITABLE_FIELDS = ("title", "description", "category", "location", "condition", "brand",
-                      "age_months", "price", "price_source")
+                      "age_months", "price", "price_source", "ai_title", "ai_description", "text_source")
 RESERVE_ACTION = "reserve_research_attempt"
 PRIVATE_KEYS = {"phone", "whatsapp"}
 
@@ -45,8 +46,24 @@ class DraftSerializer(SellerFieldsMixin, serializers.ModelSerializer):
         fields = ("id", "title", "description", "price", "category", "location", "condition", "brand",
                   "age_months", "image", "phone", "whatsapp", "contact_consent", "price_source",
                   "status", "research_attempts", "has_phone", "has_whatsapp", "has_contact",
-                  "missing_for_publish", "created_at")
-        read_only_fields = ("research_attempts", "created_at")
+                  "missing_for_publish", "created_at",
+                  "ai_title", "ai_description", "text_source", "original_title", "original_description")
+        # ai_* are written by the AI step proxy only; the seller picks text_source.
+        read_only_fields = ("research_attempts", "created_at", "original_title", "original_description")
+
+    def __init__(self, *args, ai_writer=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not ai_writer:
+            for name in ("ai_title", "ai_description"):
+                self.fields[name].read_only = True
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if attrs.get("text_source") == Listing.TextSource.AI:
+            ai_title = attrs.get("ai_title", getattr(self.instance, "ai_title", ""))
+            if not ai_title:
+                raise serializers.ValidationError({"text_source": "There's no AI-written text to use yet."})
+        return attrs
 
     def validate_image(self, value):
         return validate_listing_image(value)
@@ -123,13 +140,31 @@ class DraftPublishView(APIView):
             missing = missing_for_publish(draft)  # re-check: fields may have changed meanwhile
             if missing:
                 return self._incomplete(missing)
+            apply_chosen_text(draft)
             draft.status = Listing.Status.PUBLISHED
-            draft.save(update_fields=["status"])
+            draft.save()
         return Response(ListingSerializer(draft, context={"request": request}).data, status=status.HTTP_200_OK)
 
     def _incomplete(self, missing):
         return Response({"error": {"code": "incomplete", "message": "Fill in the missing details first.",
                                    "missing": missing}}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def apply_chosen_text(draft):
+    """At publish: put the chosen text into the public title/description (#145).
+    AI text is used only if it adds no numbers the seller never gave; otherwise we
+    fall back to the seller's original text."""
+    if draft.text_source != Listing.TextSource.AI or not draft.ai_title:
+        return
+    invented = invented_numbers(draft, draft.ai_title, draft.ai_description)
+    if invented:
+        logger.warning("draft %s: AI text adds numbers %s not in the seller's input; using original",
+                       draft.pk, sorted(invented))
+        draft.text_source = Listing.TextSource.ORIGINAL
+        return
+    draft.original_title, draft.original_description = draft.title, draft.description
+    draft.title = draft.ai_title
+    draft.description = draft.ai_description or draft.description
 
 
 def consume_research_attempt(listing_id, user):
@@ -329,14 +364,14 @@ class SellerStepView(APIView):
         data = {k: fields[k] for k in AI_WRITABLE_FIELDS if k in fields and fields[k] not in (None, "")}
         if not data:
             return
-        ser = DraftSerializer(draft, data=data, partial=True)
+        ser = DraftSerializer(draft, data=data, partial=True, ai_writer=True)
         if ser.is_valid():
             for key, value in ser.validated_data.items():
                 setattr(draft, key, value)
         else:  # keep the valid ones; the AI re-asks for the rest
             for key in data:
                 if key not in ser.errors:
-                    single = DraftSerializer(draft, data={key: data[key]}, partial=True)
+                    single = DraftSerializer(draft, data={key: data[key]}, partial=True, ai_writer=True)
                     if single.is_valid():
                         setattr(draft, key, single.validated_data[key])
 
