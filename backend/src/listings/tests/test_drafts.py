@@ -206,6 +206,7 @@ class SellerStepTests(DraftBase):
         self.assertIn("X-Request-ID", kwargs["headers"])
         self.assertEqual(kwargs["json"]["event"], {"type": "choose", "path": "help"})
         self.assertEqual(kwargs["json"]["draft_id"], draft.pk)
+        self.assertEqual(kwargs["json"]["thread_id"], f"seller:{draft.pk}")
         self.assertEqual(kwargs["json"]["state"]["fields"],
                          {"has_phone": False, "has_whatsapp": False, "has_photo": False})
 
@@ -353,3 +354,65 @@ class SearchUsageTests(TestCase):
     def test_bad_calls(self):
         for bad in [0, 4, "2", True, None]:
             self.assertEqual(self.call(bad).status_code, 400, bad)
+
+
+@mock.patch.dict(os.environ, {"FLASK_AI_URL": "http://ai:5001", "INTERNAL_API_TOKEN": "tok"})
+class PublishGateTests(DraftBase):
+    """AI-assisted drafts publish only when the LangGraph publish node agrees (ADR 0003)."""
+
+    def ai_draft(self):
+        draft_id = self.new_draft()
+        self.complete(draft_id)
+        Listing.objects.filter(pk=draft_id).update(agent_state={"node": "preview", "fields": {}})
+        return draft_id
+
+    def publish(self, draft_id):
+        return self.client.post(f"/api/listings/drafts/{draft_id}/publish/")
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_publishes_when_graph_returns_publish_draft(self, post):
+        post.return_value = ai_reply({"node": "done", "fields": {}}, actions=["publish_draft"])
+        draft_id = self.ai_draft()
+        r = self.publish(draft_id)
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(post.call_args[1]["json"]["event"], {"type": "publish"})
+        self.assertEqual(post.call_args[1]["json"]["thread_id"], f"seller:{draft_id}")
+        self.assertEqual(Listing.objects.get(pk=draft_id).status, "published")
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_not_published_without_publish_draft(self, post):
+        post.return_value = ai_reply({"node": "preview", "fields": {}}, reply="Add a photo first", actions=["ask_field"])
+        draft_id = self.ai_draft()
+        r = self.publish(draft_id)
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.data["error"]["code"], "not_ready")
+        self.assertEqual(r.data["reply"], "Add a photo first")
+        self.assertEqual(Listing.objects.get(pk=draft_id).status, "draft")
+
+    @mock.patch("src.listings.drafts.requests.post", side_effect=requests.ConnectionError())
+    def test_ai_down_blocks_ai_draft_publish_retryably(self, _):
+        draft_id = self.ai_draft()
+        r = self.publish(draft_id)
+        self.assertEqual(r.status_code, 503)
+        self.assertTrue(r.data["error"]["retryable"])
+        self.assertEqual(Listing.objects.get(pk=draft_id).status, "draft")
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_manual_draft_publishes_without_ai(self, post):
+        draft_id = self.new_draft()
+        self.complete(draft_id)
+        self.assertEqual(self.publish(draft_id).status_code, 200)
+        post.assert_not_called()
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_incomplete_ai_draft_never_calls_ai(self, post):
+        draft_id = self.new_draft(title="x")
+        Listing.objects.filter(pk=draft_id).update(agent_state={"node": "collect_details"})
+        self.assertEqual(self.publish(draft_id).status_code, 400)
+        post.assert_not_called()
+
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_other_user_cannot_trigger_publish(self, post):
+        draft_id = self.ai_draft()
+        self.assertEqual(self.bob_client.post(f"/api/listings/drafts/{draft_id}/publish/").status_code, 404)
+        post.assert_not_called()

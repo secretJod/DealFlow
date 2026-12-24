@@ -87,18 +87,49 @@ class DraftDetailView(generics.RetrieveUpdateDestroyAPIView):
 
 
 class DraftPublishView(APIView):
+    """Explicit Publish button only. For an AI-assisted draft, the LangGraph publish
+    node must agree first: we resume the thread with {type:"publish"} and publish only
+    if it answers with the publish_draft action (Architect, ADR 0003). Drafts filled in
+    by hand (no AI thread) publish directly."""
+
     permission_classes = (permissions.IsAuthenticated,)
 
     def post(self, request, pk):
+        draft = get_object_or_404(owner_drafts(request.user), pk=pk)
+        missing = missing_for_publish(draft)
+        if missing:
+            return self._incomplete(missing)
+
+        if draft.agent_state:  # AI-assisted: ask the graph first (outside any DB lock)
+            request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+            try:
+                ai = call_seller_ai(request.user, draft, {"type": "publish"}, request_id)
+            except (requests.RequestException, ValueError) as exc:
+                logger.warning("[%s] publish check failed: %s", request_id, exc)
+                return Response({"reply": "Couldn't confirm with the assistant. Please try Publish again.",
+                                 "error": {"code": "ai_unavailable", "request_id": request_id, "retryable": True}},
+                                status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            if isinstance(ai.get("state"), dict):
+                draft.agent_state = scrub(ai["state"])
+                draft.save(update_fields=["agent_state"])
+            if not has_action(ai, "publish_draft"):
+                return Response({"reply": ai.get("reply"), "ui": ai.get("ui"), "actions": ai.get("actions") or [],
+                                 "error": {"code": "not_ready", "message": "The assistant needs something first.",
+                                           "request_id": request_id}},
+                                status=status.HTTP_409_CONFLICT)
+
         with transaction.atomic():
             draft = get_object_or_404(owner_drafts(request.user).select_for_update(), pk=pk)
-            missing = missing_for_publish(draft)
+            missing = missing_for_publish(draft)  # re-check: fields may have changed meanwhile
             if missing:
-                return Response({"error": {"code": "incomplete", "message": "Fill in the missing details first.",
-                                           "missing": missing}}, status=status.HTTP_400_BAD_REQUEST)
+                return self._incomplete(missing)
             draft.status = Listing.Status.PUBLISHED
             draft.save(update_fields=["status"])
         return Response(ListingSerializer(draft, context={"request": request}).data, status=status.HTTP_200_OK)
+
+    def _incomplete(self, missing):
+        return Response({"error": {"code": "incomplete", "message": "Fill in the missing details first.",
+                                   "missing": missing}}, status=status.HTTP_400_BAD_REQUEST)
 
 
 def consume_research_attempt(listing_id, user):
@@ -174,6 +205,31 @@ def scrub(state):
     if isinstance(clean.get("fields"), dict):
         clean["fields"] = _no_numbers(clean["fields"])
     return clean
+
+
+def seller_thread_id(draft):
+    """LangGraph thread for this draft (client decision: LangGraph + Postgres checkpointer)."""
+    return f"seller:{draft.pk}"
+
+
+def call_seller_ai(user, draft, event, request_id):
+    """One /v2/seller/step call. The graph resumes from its checkpointer by thread_id;
+    the state we send is only a cache/snapshot (ADR 0003, LangGraph)."""
+    payload = {"user_id": user.id, "draft_id": draft.pk, "thread_id": seller_thread_id(draft),
+               "state": state_for_ai(draft), "event": event}
+    headers = {"X-Request-ID": request_id}
+    if os.getenv("INTERNAL_API_TOKEN"):  # the AI service checks it (ADR 0002)
+        headers["Authorization"] = f"Bearer {os.getenv('INTERNAL_API_TOKEN')}"
+    resp = requests.post(ai_seller_url(), json=payload, timeout=seller_timeout(), headers=headers)
+    resp.raise_for_status()
+    ai = resp.json()
+    if not isinstance(ai, dict):
+        raise ValueError("AI returned a non-object")
+    return ai
+
+
+def has_action(ai, name):
+    return any(a == name or (isinstance(a, dict) and a.get("type") == name) for a in (ai.get("actions") or []))
 
 
 def ai_wants_research(ai):
@@ -261,16 +317,7 @@ class SellerStepView(APIView):
 
     def _call_ai(self, request, draft, event, request_id):
         draft.refresh_from_db()
-        payload = {"user_id": request.user.id, "draft_id": draft.pk, "state": state_for_ai(draft), "event": event}
-        headers = {"X-Request-ID": request_id}
-        if os.getenv("INTERNAL_API_TOKEN"):  # the AI service checks it (ADR 0002)
-            headers["Authorization"] = f"Bearer {os.getenv('INTERNAL_API_TOKEN')}"
-        resp = requests.post(ai_seller_url(), json=payload, timeout=seller_timeout(), headers=headers)
-        resp.raise_for_status()
-        ai = resp.json()
-        if not isinstance(ai, dict):
-            raise ValueError("AI returned a non-object")
-        return ai
+        return call_seller_ai(request.user, draft, event, request_id)
 
     def _refund(self, draft, consumed):
         """A failed AI call shouldn't cost the seller one of their 3 price checks."""
