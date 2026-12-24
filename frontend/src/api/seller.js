@@ -85,7 +85,12 @@ export async function publishListing(draft) {
   return createListing({
     title: draft.title.trim(),
     category: draft.category,
-    description: [draft.description?.trim(), draft.condition ? `Condition: ${draft.condition}` : ""].filter(Boolean).join("\n\n"),
+    description: draft.text_source === "ai" || draft.text_source === "edited"
+      ? draft.description.trim()
+      : [draft.description?.trim(), draft.condition ? `Condition: ${draft.condition}` : ""].filter(Boolean).join("\n\n"),
+    text_source: draft.text_source || "original",
+    ai_title: draft.ai_title || undefined,
+    ai_description: draft.ai_description || undefined,
     price: draft.price,
     location: draft.location?.trim(),
     condition: draft.condition,
@@ -94,6 +99,76 @@ export async function publishListing(draft) {
     phone: consent ? draft.phone : undefined,
     whatsapp: consent ? draft.whatsapp : undefined,
   });
+}
+
+// ── AI ad writer (LangGraph write_ad node, #133 rework) ───────────────────
+export const MAX_REWRITES = 3;
+const numbersIn = (t) => (String(t).replace(/,/g, "").match(/\d+(?:\.\d+)?/g) || []).map(Number);
+
+/** HARD RULE mirror of the backend post-check: every number in the AI text must exist in the seller's input. */
+export function factsPreserved(input, ai) {
+  const allowed = new Set(numbersIn(Object.values(input).filter((v) => typeof v === "string" || typeof v === "number").join(" ")));
+  return numbersIn(`${ai.title} ${ai.description}`).every((n) => allowed.has(n));
+}
+
+const cap = (t) => t.trim().replace(/\s+/g, " ").replace(/\b([a-z])/g, (m) => m.toUpperCase());
+const sentence = (t) => { const x = t.trim().replace(/\s+/g, " "); return x ? x[0].toUpperCase() + x.slice(1) + (/[.!?]$/.test(x) ? "" : ".") : ""; };
+
+/* Mock write_ad: rephrases only what the seller gave us. Variant changes the wording on rewrite. */
+async function mockWriteAd(d, variant) {
+  await new Promise((r) => setTimeout(r, 900));
+  const title = cap(`${d.title}${d.condition && !/new|good|fair/i.test(d.title) ? ` (${d.condition})` : ""}`).slice(0, 70);
+  const openers = [
+    `Selling my ${d.title.trim()} in ${d.condition?.toLowerCase() || "used"} condition.`,
+    `Up for grabs: ${d.title.trim()}, well looked after and ready for a new owner.`,
+    `${cap(d.title)} available for pickup in ${d.location?.trim() || "my city"}.`,
+  ];
+  const bullets = [
+    d.category && `Category: ${d.category}`,
+    d.condition && `Condition: ${d.condition}`,
+    d.location && `Pickup: ${d.location.trim()}`,
+    d.photoCount ? `Photos: ${d.photoCount}` : null,
+  ].filter(Boolean);
+  const description = [openers[(variant - 1) % 3], d.description ? sentence(d.description) : "",
+    bullets.map((b) => `• ${b}`).join("\n"),
+    `Condition note: ${d.condition ? `described by the seller as "${d.condition}".` : "please ask the seller."} Happy to answer questions.`]
+    .filter(Boolean).join("\n\n");
+  return { ai_title: title, ai_description: description, _mock: true };
+}
+
+/**
+ * Ask the write_ad node for a polished title + description. Falls back to null (use the original)
+ * on any error or if the facts check fails. `variant` = 1 + number of rewrites.
+ */
+export async function writeAd(draft, variant = 1) {
+  const input = { title: draft.title, category: draft.category, condition: draft.condition, price: draft.price,
+    location: draft.location, description: draft.description || "", photoCount: draft.image ? 1 : 0 };
+  try {
+    let ai;
+    if (USE_MOCK) ai = await mockWriteAd(input, variant);
+    else {
+      // No write_ad event: the graph writes the text on the way to preview (#133). First view → read the
+      // draft; Rewrite → {type:"rewrite"} and read response.card. rewrites_left lives inside the card.
+      const card = variant > 1
+        ? (await api.post("/api/seller/step", { draft_id: draft.id, event: { type: "rewrite" } }, { headers: authHeaders() })).data.card
+        : (await api.get(`/api/listings/drafts/${draft.id}/`, { headers: authHeaders() })).data;
+      ai = { ai_title: card?.ai_title, ai_description: card?.ai_description, rewrites_left: card?.rewrites_left };
+    }
+    if (!ai?.ai_title || !ai?.ai_description) return null;
+    return factsPreserved(input, { title: ai.ai_title, description: ai.ai_description }) ? ai : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Preview choices go to the LangGraph seller graph (Architect, #133): use_ai_text | keep_original | rewrite |
+ * edit{field,text}. The graph persists text_source on the draft (Backend #146). No-op in mock mode.
+ */
+export async function sendSellerEvent(draftId, event) {
+  if (USE_MOCK || !draftId) return null;
+  const { data } = await api.post("/api/seller/step", { draft_id: draftId, event }, { headers: authHeaders() });
+  return data;
 }
 
 // ── Contact reveal (Listing Detail) ───────────────────────────────────────
