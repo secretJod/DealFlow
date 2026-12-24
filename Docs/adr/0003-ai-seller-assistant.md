@@ -165,7 +165,7 @@ class SearchProvider(Protocol):
   sunset 2027-01-01).
 
 **Search quota controls**
-1. **Comparables first:** call `/api/search`; if it returns ≥ `COMPARABLES_ENOUGH` (default 5) priced matches, **skip web search**.
+1. **Comparables first:** call `/api/search` and keep only **true matches** (same model family: model numbers, name, Pro/Max/Plus-style modifiers, storage when both state it, category). Web results are filtered the same way. If there are ≥ `COMPARABLES_ENOUGH` (default 3) true matches, **skip web search** on the first attempt. A retry always re-phrases the query and tries the web; an identical result does not spend an attempt (Django syncs via the `sync_research_attempts` action), and total runs are capped at 5.
 2. **Cache 24 h** keyed on the normalised product query; cache hits don't count against the quota.
 3. **Hard monthly cap** `SEARCH_MONTHLY_LIMIT` (default 900, below Tavily's 1,000 free) in a Django DB counter:
    `POST /api/internal/search-usage/ {calls:n}` → `{allowed, used, limit}` (internal token; atomic `F()` increment per
