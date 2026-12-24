@@ -22,6 +22,7 @@ Every research result includes the `usage` block defined in [ADR 0003 §5](../ad
 | `llm` | `ok` · `none` · `fallback:<reason>`. Count fallbacks as failures | step response (#107, PR #133) |
 | `prompt_tokens`, `completion_tokens` | the explain/summarise call | step response (PR #133) |
 | `llm_latency_ms`, `model`, `total_ms` | LLM time, the `GROQ_MODEL` used, full step time | step response (PR #133) |
+| `write_ad` tokens + `ad_status` | ad-writer LLM call: `ok` or `fallback:<reason>` | step response when write_ad runs (PR #133) |
 | price-model latency | once #24/#25 exist | later |
 
 The step response nests the Estimate fields under `usage.research`. All of them also go into a `seller_step rid=… usage=…` log line, so production can be measured without a client.
@@ -46,12 +47,15 @@ Targets are **proposed** starting points. They get confirmed against the first m
 | Price accuracy | MAPE of `suggested_price` vs reference; % of references inside `range` | MAPE ≤ 20%, coverage ≥ 70% |
 | Source validity | % of DealFlow source ids that exist; % of web URLs returning 200 | 100% / ≥ 90% |
 | Failure rate | non-200 research responses | ≤ 5% |
+| write_ad latency p50 / p95 | write_ad step timing (timeout 8 s) | p95 ≤ 4 s (proposed) |
+| write_ad fallback rate | share of `ad_status = fallback:*`, split by reason (fact check vs timeout vs error) | track. A high fact-check rate means the prompt needs work |
+| write_ad fact safety | run `check_facts` offline over the 30-query set with messy inputs (Hinglish, typos) and count violations that reach `text_source=ai` | **0** |
 
 ## 5. Cost formula
 ```
 tavily_credits_per_proposal = web_queries × (1 if TAVILY_SEARCH_DEPTH=basic else 2)     # 0 when skipped
 llm_cost_per_proposal       = prompt_tokens × PRICE_IN(GROQ_MODEL) + completion_tokens × PRICE_OUT(GROQ_MODEL)
-cost_per_listing_worst_case = 3 attempts × (2 credits + llm_cost)      # = 6 Tavily credits
+cost_per_listing_worst_case = 3 attempts × (2 credits + llm_cost) + (1 + 3 rewrites) × write_ad_llm_cost      # = 6 Tavily credits + LLM
 proposals_per_month_free    = SEARCH_MONTHLY_LIMIT (900) ÷ mean(tavily_credits_per_proposal)
 ```
 - **Tavily:** 1,000 free credits/month with no card (client decision 2026-12-23); `basic` = 1 credit, `advanced` = 2. While we stay under the 900 cap, the **cash cost of web search is ₹0**, so what we measure is credits used and how long the quota lasts. Going above the free tier would be a **client (money) decision**.

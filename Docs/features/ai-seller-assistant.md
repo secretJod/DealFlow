@@ -18,6 +18,7 @@ Non-negotiables:
 1. **The AI never publishes.** Publishing is a Django action (`POST /api/listings/drafts/{id}/publish/`, owner-only, required fields checked) that only the frontend Publish button calls. `build_ad` in the AI service only validates and previews. It has no tool that publishes.
 2. **The LLM never invents the price.** The number comes from comparables, web prices and (later) the price model. The LLM only summarises and explains the figures it was given.
 3. **Contact numbers are private by default** (§4).
+4. **AI-written ad text never adds facts.** `write_ad` may polish wording but can't add numbers, specs or claims the seller didn't give. Code checks this, and on any violation the seller's original text is used (§2.1).
 
 ## 2. Path A: AI Ad Builder
 
@@ -37,7 +38,32 @@ The AI asks one question at a time, in this order. It skips anything already fil
 | 10 | `contact_consent` | required if 8 or 9 is set | checkbox: "Show my number to logged-in buyers" |
 
 If an answer is invalid, the AI gets the server's validation message and asks again in plain language. It never "fixes" a value silently (for example, it won't round a price).
-Once all required fields are valid → **Preview** (the card exactly as buyers will see it, with the number masked) → the seller clicks **Publish** → the listing goes live and is embedded for search (#17).
+Once all required fields are valid → **write_ad** polishes the title and description (§2.1) → **Preview** (the card exactly as buyers will see it, with the number masked) → the seller picks the text and clicks **Publish** → the listing goes live and is embedded for search (#17).
+
+### 2.1 AI ad text (`write_ad`, client requirement 2026-12-24)
+
+This runs on **both paths**, after the fields are validated and before the preview.
+
+| | |
+|---|---|
+| **Input** | Validated fields: title, category, brand, condition, age, price, location, the seller's own description, photo count. **Never contact numbers.** |
+| **Output** | A title of ≤ 70 chars, plus a description (short paragraphs, 3–6 key-spec bullets, a condition note). English, friendly, no emoji |
+| **Model** | `GROQ_MODEL`, JSON mode, `AD_WRITER_TEMPERATURE=0.4`, `AD_WRITER_TIMEOUT_SECONDS=8` |
+| **"No new facts" rule** (`seller/ad_writer.py::check_facts`) | Every number in the output must appear in the input. No new claims (warranty, bill/invoice, box, charger/accessories, original/genuine, unused, scratch-free, serviced, negotiable) unless the seller wrote them. No phone numbers, links or emoji |
+| **On violation or LLM error** | The original text is kept and `ad_status = fallback:<reason>`. Publishing still works |
+| **Regenerates** | Only when a fact changes, or when the seller asks for a rewrite |
+
+**Preview choices** (resume events at the preview interrupt):
+
+| Event | Effect | `text_source` |
+|---|---|---|
+| `use_ai_text` | Publish the AI title and description | `ai` |
+| `keep_original` | Publish the seller's own text | `original` |
+| `edit {field: "title" \| "description", text}` | Seller edits the text by hand. Phone numbers in edits are refused | `edited` |
+| `rewrite` | New AI text. **Max 3**, after which the button is hidden | `ai` |
+| `publish` | The only way to reach the publish node, and only from preview | – |
+
+The response carries `ad_text {ai_title, ai_description, text_source, publish_title, publish_description}`. Django stores `ai_title`, `ai_description` and `text_source` on the draft and publishes `publish_title` / `publish_description` (#108).
 
 ## 3. Path B: Research → proposal loop
 
@@ -53,8 +79,11 @@ stateDiagram-v2
     Proposal --> Describe: Reject → Retry (tries left > 0)
     Proposal --> AdBuilder: Reject → Set my own details
     Describe --> AdBuilder: 3 tries used → only self-pricing offered
-    AdBuilder --> Preview
-    Preview --> AdBuilder: edit
+    AdBuilder --> WriteAd: fields valid
+    WriteAd --> Preview: AI text (or original on fallback)
+    Preview --> WriteAd: rewrite (max 3)
+    Preview --> Preview: use AI text / keep original / edit text
+    Preview --> AdBuilder: edit a field
     Preview --> Published: seller clicks Publish
     Published --> [*]
 ```
@@ -99,7 +128,8 @@ Orchestrator default (the client can override it). Each rule is written so QA ca
 - Hiding the number, or withdrawing consent, takes effect immediately on the next reveal call.
 
 ### 4.3 Where numbers must never go
-- Never into **LLM prompts** (Groq), **web search queries** (Tavily), **embeddings** (pgvector) or AI chat replies.
+- Never into **LLM prompts** (Groq: chat, explain and `write_ad`), **web search queries** (Tavily), **embeddings** (pgvector) or AI chat replies.
+- Never into **ad text**: `check_facts` rejects phone numbers in AI output, and hand edits containing a phone number are refused.
 - Never into **logs**: request-body logging must redact `phone` and `whatsapp` (relevant to the #79 JSON logs).
 - The Ad Builder collects the number through a **form field, not free chat text**, so it never enters the conversation history. If a seller types a number into chat anyway, the backend strips it before the message is stored or sent to the LLM.
 
@@ -115,7 +145,7 @@ Orchestrator default (the client can override it). Each rule is written so QA ca
 | Frontend (Publish button only) | POST | `/api/listings/drafts/{id}/publish/` | Owner-only. The AI service never calls it |
 | Buyer (logged in) | GET | `/api/listings/{id}/contact/` | `{phone, whatsapp, whatsapp_url}`. `401` anonymous, `404` no consent or hidden, `429` over 10/hour |
 
-Every research result includes `usage {latency_ms per stage, web_queries, web_skipped}`, which the [measurement plan](../metrics/seller-assistant-plan.md) reads.
+Every step response includes `usage`: the research fields `{latency_ms per stage, web_queries, web_skipped}` plus the LLM fields `{llm, prompt_tokens, completion_tokens, llm_latency_ms, model, total_ms}`, with `write_ad` tokens added when it runs (PR #133). The [measurement plan](../metrics/seller-assistant-plan.md) reads these.
 Exact request and response bodies get documented in `Docs/api/README.md` and the Postman collection (#115) once #108, #110 and #107 merge.
 
 ## 6. Acceptance checklist (for QA)
@@ -124,9 +154,18 @@ Exact request and response bodies get documented in `Docs/api/README.md` and the
 - [ ] Path B proposal shows price, range, reasons and ≥1 source. Every DealFlow source id exists.
 - [ ] 4th research attempt on the same draft → 429, and only "Set my own price" is offered.
 - [ ] With the Tavily monthly cap reached (or `SEARCH_PROVIDER=none`), research still returns a comparables-only proposal and says so.
-- [ ] Approve → price is pre-filled → preview → publish.
+- [ ] Approve → price is pre-filled → write_ad → preview → publish.
+
+**write_ad cases** (Architect, issue #112):
+- [ ] **No new facts:** with messy input (Hinglish, typos), the AI text has no numbers, specs, warranty, bill, box or accessories the seller didn't give. Price, model, storage, age, condition and location are unchanged. If a violation gets through the check, the preview shows the original text.
+- [ ] **Use AI text** → the published text is the AI version (`text_source=ai`).
+- [ ] **Edit** (title or description) → `text_source=edited`, published as edited. An edit containing a phone number is refused.
+- [ ] **Keep original** → published as the seller's raw text (`text_source=original`).
+- [ ] **Rewrite** → new AI text. After 3 rewrites the button is hidden.
+- [ ] After **any** choice, publishing still needs an explicit Publish click.
+- [ ] **LLM down / timeout (8 s)** → the original text is shown and publishing still works.
 - [ ] Anonymous user gets 401 from reveal. Number hidden or no consent → 404. 11th reveal in an hour → 429.
 - [ ] No phone number appears in listing, search or chat payloads, LLM prompts, Tavily queries or logs (grep test on captured traffic).
 
 ## 7. Screenshots
-_To be added when the UI lands: seller entry choice, Ad Builder question, proposal card, "Try 3 of 3", preview, published card with "Show number"._
+_To be added when the UI lands: seller entry choice, Ad Builder question, proposal card, "Try 3 of 3", preview with AI-text choices (use / keep / edit / rewrite), published card with "Show number"._
