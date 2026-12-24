@@ -29,6 +29,7 @@ jobs:
       DEBUG: "True"
       DJANGO_SECRET_KEY: ci-only-not-secret
       DATABASE_URL: postgres://dealflow:dealflow@localhost:5432/dealflow_db
+      HF_HOME: ${{ github.workspace }}/.hf-cache
     defaults:
       run:
         working-directory: backend
@@ -43,23 +44,62 @@ jobs:
         run: |
           grep -v '^-e ' requirements.txt > /tmp/req.txt
           pip install -r /tmp/req.txt
+      - name: Cache HuggingFace models
+        uses: actions/cache@v4
+        with:
+          path: .hf-cache
+          key: hf-backend-${{ runner.os }}-${{ hashFiles('scripts/ci/hf-models.txt', 'backend/requirements.txt') }}
+          restore-keys: hf-backend-${{ runner.os }}-
+      - name: Prefetch HuggingFace models (no-op until backend uses them)
+        run: python ../scripts/ci/prefetch_hf_models.py
       - name: Django system check
         run: python manage.py check
       - name: Check for missing migrations
         run: python manage.py makemigrations --check --dry-run
-      - name: Run tests
-        run: python manage.py test
+      - name: Run tests (pgvector service)
+        run: |
+          set -o pipefail
+          python manage.py test -v 2 2>&1 | tee /tmp/test.log
+      - name: Fail if no tests ran or any were skipped
+        run: |
+          if grep -qE "NO TESTS RAN|^Ran 0 tests" /tmp/test.log; then
+            echo "::error::Django ran 0 tests: check test discovery"; exit 1
+          fi
+          if grep -qE "skipped" /tmp/test.log; then
+            grep -E "skipped" /tmp/test.log
+            echo "::error::Tests were skipped in CI (pgvector tests must run here)"; exit 1
+          fi
 
   ai_service:
-    name: AI service (syntax check)
+    name: AI service (install + import smoke test)
     runs-on: ubuntu-latest
+    env:
+      HF_HOME: ${{ github.workspace }}/.hf-cache
+      GROQ_API_KEY: ci-dummy-key
+    defaults:
+      run:
+        working-directory: ai_service
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Compile all modules
-        run: python -m compileall -q ai_service
+          cache: pip
+          cache-dependency-path: ai_service/requirements.txt
+      - name: Install dependencies (CPU-only torch)
+        run: pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+      - name: Cache HuggingFace models
+        uses: actions/cache@v4
+        with:
+          path: .hf-cache
+          key: hf-ai-${{ runner.os }}-${{ hashFiles('scripts/ci/hf-models.txt', 'ai_service/uv.lock') }}
+          restore-keys: hf-ai-${{ runner.os }}-
+      - name: Prefetch HuggingFace models
+        run: python ../scripts/ci/prefetch_hf_models.py
+      - name: Import smoke test (router loads encoder from cache)
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: python -c "import router, agents, app; print('intent:', router.get_intent('show me bikes'))"
 
   frontend:
     name: Frontend lint + build
