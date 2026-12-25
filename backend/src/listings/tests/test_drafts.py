@@ -118,6 +118,31 @@ class DraftCrudTests(DraftBase):
 
 
 class PublishTests(DraftBase):
+    def test_every_condition_chip_can_publish_through_the_real_api(self):
+        chip_values = (
+            ("New", "new"),
+            ("Like new", "like_new"),
+            ("Good", "good"),
+            ("Fair", "fair"),
+            ("For parts", "poor"),
+        )
+
+        for label, expected_value in chip_values:
+            with self.subTest(condition=label):
+                draft_id = self.new_draft()
+                self.complete(draft_id)
+
+                update = self.client.patch(
+                    f"/api/listings/drafts/{draft_id}/",
+                    {"condition": label},
+                    format="json",
+                )
+                self.assertEqual(update.status_code, 200, update.data)
+
+                published = self.client.post(f"/api/listings/drafts/{draft_id}/publish/")
+                self.assertEqual(published.status_code, 200, published.data)
+                self.assertEqual(published.data["condition"], expected_value)
+
     def test_incomplete_draft_cannot_publish(self):
         draft_id = self.new_draft(title="Bike")
         r = self.client.post(f"/api/listings/drafts/{draft_id}/publish/")
