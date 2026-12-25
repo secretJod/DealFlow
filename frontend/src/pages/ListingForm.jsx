@@ -121,6 +121,8 @@ function ListingForm() {
       navigate(`/listings/${saved?.id ?? id}`, { replace: true });
     } catch (err) {
       const status = err.response?.status;
+      const conditionError = err.response?.data?.condition?.[0];
+      if (conditionError) setErrors((x) => ({ ...x, condition: conditionError }));
       toast.error(
         status === 401 ? "Your session expired. Please log in again." : status === 403 ? "You can only edit your own listings." : errorMessage(err, "Couldn't save your listing."),
       );

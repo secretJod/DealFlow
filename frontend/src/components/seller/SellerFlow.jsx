@@ -140,6 +140,13 @@ function SellerFlow({ steps = BUILD_STEPS, initialDraft = {}, intro, onExit }) {
       setLog((l) => [...l, { role: "bot", text: "🎉 Your ad is live!" }]);
       toast.success("Listing published");
     } catch (err) {
+      // Field error from the backend (#164): reopen that question with the message by its chips.
+      const conditionError = err.response?.data?.condition?.[0];
+      if (conditionError) {
+        editFrom("condition");
+        setError(conditionError);
+        return;
+      }
       setError(errorMessage(err, "Couldn't publish. Please try again."));
     } finally {
       setPublishing(false);
