@@ -45,7 +45,9 @@ function SellerAgentFlow({ mode, onExit }) {
   const [published, setPublished] = useState(null);
   const endRef = useRef(null);
 
-  useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [log, step, busy]);
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" }); // braces: newer Chromium returns a Promise here
+  }, [log, step, busy]);
 
   const say = (role, text) => text && setLog((l) => [...l, { role, text }]);
 
