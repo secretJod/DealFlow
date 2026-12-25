@@ -18,3 +18,10 @@ media/
 .gh-config/
 
 .worktrees/
+
+# Production settings (#137): never commit filled env files
+.env.*
+!.env.example
+deploy/.env.production
+deploy/backend.env
+deploy/ai.env

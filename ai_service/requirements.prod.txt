@@ -1,0 +1,16 @@
+# Production deps for the AI service image (#137): no torch / transformers / sentence-transformers.
+# Embeddings run on ONNX via fastembed. Versions are pinned by requirements.txt (generated from
+# uv.lock), used as a constraints file in the Dockerfile.
+flask
+flask-cors
+groq
+gunicorn
+python-dotenv
+requests
+semantic-router
+fastembed
+# Seller assistant: LangGraph + Postgres checkpointer (client decision, ADR 0003)
+langgraph
+langgraph-checkpoint-postgres
+psycopg[binary]
+psycopg-pool

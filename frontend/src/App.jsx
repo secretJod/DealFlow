@@ -1,98 +1,67 @@
-import { Routes, Route, Link, useNavigate } from "react-router-dom";
-import { useState, useEffect } from "react";
-import Home from "./Home";
-import Login from "./Login";
-import CreateListing from "./CreateListing";
-import Register from "./Register";
-import Profile from "./Profile";
-import ChatRoom from "./ChatRoom"; // Import the new Chat Interface
+import { lazy, Suspense, useEffect } from "react";
+import { Routes, Route, Navigate } from "react-router-dom";
+import { ThemeProvider } from "./context/ThemeContext";
+import { AuthProvider } from "./context/AuthContext";
+import { AssistantProvider, useAssistant } from "./context/AssistantContext";
+import AssistantLauncher from "./components/chat/AssistantLauncher";
+import { ToastProvider } from "./components/ui";
+import Navbar from "./components/layout/Navbar";
+import Footer from "./components/layout/Footer";
+import PageLoader from "./components/layout/PageLoader";
+import RequireAuth from "./components/RequireAuth";
+// Home is the main landing page: bundled eagerly to skip a round trip (LCP).
+import Home from "./pages/Home";
+
+// Route-level code splitting: each page is its own chunk.
+const ListingDetail = lazy(() => import("./pages/ListingDetail"));
+const ListingForm = lazy(() => import("./pages/ListingForm"));
+const SellStart = lazy(() => import("./pages/SellStart"));
+const Profile = lazy(() => import("./pages/Profile"));
+const NotFound = lazy(() => import("./pages/NotFound"));
+
+/** Old /chat links open the assistant panel over the home page. */
+function ChatRedirect() {
+  const { openAssistant } = useAssistant();
+  useEffect(() => openAssistant(), [openAssistant]);
+  return <Navigate to="/" replace />;
+}
+
+function Shell() {
+  const { openAssistant } = useAssistant();
+  return (
+    <div className="flex min-h-screen flex-col">
+      <Navbar onOpenAssistant={() => openAssistant()} />
+      <main id="main" className="min-h-[calc(100vh-4rem)] flex-1">
+        <Suspense fallback={<PageLoader />}>
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/listings/:id" element={<ListingDetail />} />
+            <Route path="/listings/:id/edit" element={<RequireAuth><ListingForm /></RequireAuth>} />
+            <Route path="/sell" element={<RequireAuth><SellStart /></RequireAuth>} />
+            <Route path="/sell/form" element={<RequireAuth><ListingForm /></RequireAuth>} />
+            <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
+            <Route path="/chat" element={<ChatRedirect />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </Suspense>
+      </main>
+      <Footer />
+      <AssistantLauncher />
+    </div>
+  );
+}
 
 function App() {
-  // Initialize token state from localStorage
-  const [token, setToken] = useState(localStorage.getItem("access_token"));
-  const navigate = useNavigate();
-
-  // Sync state if localStorage changes
-  useEffect(() => {
-    const savedToken = localStorage.getItem("access_token");
-    if (savedToken !== token) {
-      setToken(savedToken);
-    }
-  }, [token]);
-
   return (
-    <div className="bg-gray-100 min-h-screen font-sans">
-      {/* Persistent Navbar */}
-      <nav className="bg-white p-4 border-b flex justify-between items-center sticky top-0 z-50 shadow-sm">
-        <div className="flex items-center gap-8">
-          <Link to="/" className="text-2xl font-bold text-teal-900">
-            DealFlow
-          </Link>
-
-          {/* Link to the AI Chat Room */}
-          <Link
-            to="/chat"
-            className="hidden md:block font-medium text-gray-600 hover:text-teal-900 transition-colors"
-          >
-            AI Assistant
-          </Link>
-        </div>
-
-        <div className="flex items-center gap-6">
-          {!token ? (
-            <>
-              <Link
-                to="/login"
-                className="font-bold text-gray-700 hover:text-teal-900"
-              >
-                Login
-              </Link>
-              <Link
-                to="/register"
-                className="font-bold text-gray-700 hover:text-teal-900"
-              >
-                Register
-              </Link>
-            </>
-          ) : (
-            <Link
-              to="/profile"
-              className="font-bold text-gray-700 hover:text-teal-900 flex items-center gap-1"
-            >
-              <span className="text-xl">👤</span> My Profile
-            </Link>
-          )}
-
-          <Link
-            to="/sell"
-            className="bg-white border-4 border-teal-900 px-6 py-1 rounded-full font-bold shadow-sm hover:bg-teal-50 transition-all"
-          >
-            + SELL
-          </Link>
-        </div>
-      </nav>
-
-      {/* Content Area */}
-      <main>
-        <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/login" element={<Login setToken={setToken} />} />
-          <Route path="/register" element={<Register />} />
-          <Route path="/sell" element={<CreateListing />} />
-          <Route path="/profile" element={<Profile setToken={setToken} />} />
-          <Route path="/chat" element={<ChatRoom />} /> {/* New Route */}
-        </Routes>
-      </main>
-
-      {/* Floating Action Button (FAB) for AI Chat */}
-      <Link
-        to="/chat"
-        className="fixed bottom-8 right-8 bg-teal-900 text-white w-16 h-16 rounded-full shadow-2xl flex items-center justify-center text-3xl hover:scale-110 transition-transform z-40 border-4 border-white"
-        title="Chat with AI"
-      >
-        💬
-      </Link>
-    </div>
+    <ThemeProvider>
+      <AuthProvider>
+        <ToastProvider>
+          <AssistantProvider>
+            <Shell />
+          </AssistantProvider>
+        </ToastProvider>
+      </AuthProvider>
+    </ThemeProvider>
   );
 }
 
