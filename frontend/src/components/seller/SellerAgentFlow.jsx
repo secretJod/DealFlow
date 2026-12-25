@@ -335,10 +335,15 @@ function Preview({ card, options, image, onEvent, onPublish }) {
   const has = (o) => options.includes(o);
   const t = showOriginal ? card.original_title : card.title;
   const d = showOriginal ? card.original_description : card.description;
-  const saveEdit = () => {
-    if (title.trim() !== card.title) onEvent({ type: "edit", field: "title", text: title.trim() }, "✏️ Edited the title");
-    if (desc.trim() !== card.description) onEvent({ type: "edit", field: "description", text: desc.trim() }, "✏️ Edited the description");
-    setEditing(false);
+  const [saving, setSaving] = useState(false);
+  // One LangGraph thread: resumes must run one after another, or an edit can be lost (Architect review).
+  const saveEdit = async () => {
+    setSaving(true);
+    let ok = true;
+    if (title.trim() !== card.title) ok = Boolean(await onEvent({ type: "edit", field: "title", text: title.trim() }, "✏️ Edited the title"));
+    if (ok && desc.trim() !== card.description) ok = Boolean(await onEvent({ type: "edit", field: "description", text: desc.trim() }, "✏️ Edited the description"));
+    setSaving(false);
+    if (ok) setEditing(false);
   };
   return (
     <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-card" aria-label="Ad preview">
@@ -354,7 +359,7 @@ function Preview({ card, options, image, onEvent, onPublish }) {
             <input value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Ad title" className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-sm" />
             <textarea value={desc} onChange={(e) => setDesc(e.target.value)} rows={6} aria-label="Ad description" className="w-full rounded-lg border border-border bg-surface p-3 text-sm" />
             <p className="text-xs text-muted">Don't type phone numbers here: they're hidden automatically. Buyers reach you via "Show number".</p>
-            <div className="flex gap-2"><Button size="sm" onClick={saveEdit}>Save edit</Button><Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button></div>
+            <div className="flex gap-2"><Button size="sm" onClick={saveEdit} disabled={saving}>{saving ? "Saving…" : "Save edit"}</Button><Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button></div>
           </div>
         ) : (
           <>
