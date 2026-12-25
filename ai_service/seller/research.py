@@ -255,6 +255,14 @@ def is_match(text: str, spec: dict, category: str | None = None) -> bool:
     return True
 
 
+def is_exact(text: str, spec: dict, category: str | None = None) -> bool:
+    """Counts toward 'enough comparables': same model AND the same storage stated (when the item has one)."""
+    if not is_match(text, spec, category):
+        return False
+    toks = set(_tokens(text))
+    return not spec["storage"] or bool(spec["storage"] & {t for t in toks if _STORAGE.match(t)})
+
+
 def missing_details(details: dict) -> list[str]:
     return [k for k in ASKABLE if not details.get(k)]
 
@@ -326,10 +334,11 @@ def research(details: dict, *, provider: SearchProvider | None = None,
     raw_cmp = safe("comparables", comparables, " ".join(filter(None, [details.get("brand"), title])))
     cmp_points = [p for p in raw_cmp if is_match(p.title, spec, p.category)]
     dropped = len(raw_cmp) - len(cmp_points)
+    exact = sum(1 for p in cmp_points if is_exact(p.title, spec, p.category))
     used, new, web_calls, web_skipped = [], [], 0, None
     if provider.name == "none":
         web_skipped = "no_provider"
-    elif len(cmp_points) >= COMPARABLES_ENOUGH and attempt <= 1:   # a retry always broadens to the web
+    elif exact >= COMPARABLES_ENOUGH and attempt <= 1:   # a retry always broadens to the web
         web_skipped = "enough_comparables"
     else:
         queries = [used_q, new_q][:max(0, MAX_CALLS_PER_ATTEMPT)]
@@ -357,7 +366,7 @@ def research(details: dict, *, provider: SearchProvider | None = None,
     missing = missing_details(details)
     latency["total"] = int((time.monotonic() - t0) * 1000)
     usage = {"latency_ms": latency, "web_queries": web_calls, "web_skipped": web_skipped,
-             "comparables_matched": len(cmp_points), "comparables_dropped": dropped, "attempt": attempt}
+             "comparables_matched": len(cmp_points), "comparables_exact": exact, "comparables_dropped": dropped, "attempt": attempt}
     if len(set(kept)) == 0 or len(kept) < MIN_POINTS:
         return Estimate(None, None, None, len(points), "none" if not kept else "low",
                         sources=_sources(points, kept), missing=missing,
@@ -374,8 +383,13 @@ def _sources(points: list[PricePoint], kept: list[int], limit=5) -> list[dict]:
         return []
     lo, hi = min(kept), max(kept)
     med = statistics.median(kept)
+    inside = sorted((p for p in points if lo <= p.price <= hi), key=lambda p: abs(p.price - med))
+    listings = [p for p in inside if p.kind == "listing"]
+    web = [p for p in inside if p.kind != "listing"]
+    # Web sources always get slots when present, so the seller sees where outside prices came from.
+    picked = listings[:limit - min(len(web), 2)] + web
     seen, out = set(), []
-    for p in sorted((p for p in points if lo <= p.price <= hi), key=lambda p: (p.kind != "listing", abs(p.price - med))):
+    for p in picked:
         if p.source in seen:
             continue
         seen.add(p.source)
