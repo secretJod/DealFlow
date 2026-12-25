@@ -37,3 +37,10 @@ The LangGraph `write_ad` node (AI service) writes a polished title (≤ 70 chars
 **Publish:** AI-assisted drafts use the graph's `ad_text.publish_title` / `publish_description` from the publish response; manual drafts use `text_source`. With AI text, the AI text becomes the public title/description and the seller's text moves to `original_*`. **No-new-facts guard:** every number in the AI text must appear in the seller's input (text, price, age, brand, location, category; `38,000` = `38000`). If not, Django logs it, publishes the seller's original text and sets `text_source=original`. This backs up the same check in `write_ad`.
 
 **Phone scrub:** every text value in a step event (answers, edits) has Indian mobile numbers replaced with `[number hidden]` before it reaches the AI or is stored.
+
+## Contact step contract (S1e)
+
+1. The UI saves numbers on the draft: `PATCH /api/listings/drafts/<id>/ {phone, whatsapp, contact_consent: true}`.
+2. Then it sends the step event `{"type": "contact_saved", "phone": true, "whatsapp": false}`. Values are **booleans**; a string number is coerced to `true` and never reaches the graph.
+3. Django also mirrors `state.fields.has_phone` / `has_whatsapp` (true only when `contact_consent` is set and a number exists) on every step.
+4. The graph's contact field is satisfied when `has_phone or has_whatsapp`. A `contact_saved` without keys keeps the mirrored values and never resets them to false.

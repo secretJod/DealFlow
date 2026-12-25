@@ -71,7 +71,9 @@ def seller_step():
         return _error("bad_request", "draft_id is required (thread id)", 400, rid)
     if event["type"] == "run_research":
         event = {**event, "type": "research"}
-    event = {k: v for k, v in event.items() if k not in ("phone", "whatsapp")}  # privacy guard (ADR 0003 §6)
+    # Privacy guard (ADR 0003 §6): real numbers never reach the graph, but contact_saved's
+    # booleans ({"phone": true}) must survive, or the graph keeps asking for the contact form (#S1e).
+    event = {k: (bool(v) if k in ("phone", "whatsapp") else v) for k, v in event.items()}
     start = time.monotonic()
     try:
         out = workflow.run_step(get_graph(), draft_id, event, _flags_from_django(body.get("state")))

@@ -81,7 +81,9 @@ def _flag_update(state, ev) -> dict | None:
     if t == "photos_saved":
         return {"photos": max(0, int(ev.get("count", 0))), "notice": "Photos saved."}
     if t == "contact_saved":
-        return {"has_phone": bool(ev.get("phone")), "has_whatsapp": bool(ev.get("whatsapp")),
+        # Missing keys keep what Django mirrored; never downgrade a saved contact to "none".
+        return {"has_phone": bool(ev.get("phone", state.get("has_phone"))),
+                "has_whatsapp": bool(ev.get("whatsapp", state.get("has_whatsapp"))),
                 "notice": "Contact details saved."}
     if t == "research_exhausted":
         return {"research_attempts": max(state.get("research_attempts", 0), MAX_RESEARCH_ATTEMPTS)}

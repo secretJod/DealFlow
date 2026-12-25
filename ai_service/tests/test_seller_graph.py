@@ -397,3 +397,21 @@ def test_condition_chip_labels_map_to_backend_choices():
     for label, value in [("New", "new"), ("Like new", "like_new"), ("Good", "good"), ("Fair", "fair"),
                          ("For parts", "poor"), ("like_new", "like_new"), ("POOR", "poor")]:
         assert T.validate("condition", label) == (value, None)
+
+
+def test_http_contact_saved_keeps_booleans_drops_numbers(client, monkeypatch):
+    """S1e: contact_saved{phone:true} must reach the graph as a boolean (never a number), or contact loops."""
+    from seller import api
+    seen = {}
+
+    def fake_run_step(graph, draft_id, event, flags):
+        seen["event"] = event
+        raise RuntimeError("stop")
+    monkeypatch.setattr(api.workflow, "run_step", fake_run_step)
+    post(client, 9100, {"type": "contact_saved", "phone": "+91 98765 43210", "whatsapp": True})
+    assert seen["event"] == {"type": "contact_saved", "phone": True, "whatsapp": True}
+
+
+def test_contact_saved_without_keys_keeps_mirrored_contact():
+    up = W._flag_update({"has_phone": True}, {"type": "contact_saved"})
+    assert up["has_phone"] is True
