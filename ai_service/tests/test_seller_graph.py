@@ -390,3 +390,10 @@ def test_endless_nothing_new_retries_are_capped_by_runs():
         res = s.run({"type": "reject", "choice": "retry", "text": "x"}, {"type": "research"})
     assert s.state["research_runs"] == 5 and s.state["research_attempts"] == 1
     assert "retry" not in res["proposal"]["options"]
+
+
+def test_condition_chip_labels_map_to_backend_choices():
+    # UI chips send labels; the graph must store Django's choice values (client bug, preview).
+    for label, value in [("New", "new"), ("Like new", "like_new"), ("Good", "good"), ("Fair", "fair"),
+                         ("For parts", "poor"), ("like_new", "like_new"), ("POOR", "poor")]:
+        assert T.validate("condition", label) == (value, None)
