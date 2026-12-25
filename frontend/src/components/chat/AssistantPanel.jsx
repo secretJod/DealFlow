@@ -4,6 +4,8 @@ import { sendChat, listConversations, getMessages, chatErrorMessage } from "../.
 import { useAuth } from "../../context/AuthContext";
 import { useAssistant } from "../../context/AssistantContext";
 import SellerFlow from "../seller/SellerFlow";
+import SellerAgentFlow from "../seller/SellerAgentFlow";
+import { SELLER_MOCK } from "../../api/seller";
 import { HELP_STEPS } from "../seller/steps";
 import { timeAgo } from "../../lib/format";
 import { cn } from "../../lib/cn";
@@ -186,6 +188,8 @@ function AssistantPanel() {
             </div>
             <GoogleSignInButton />
           </div>
+        ) : sellerMode && !SELLER_MOCK ? (
+          <SellerAgentFlow key={sellerSession} mode={sellerMode === "help" ? "help" : "build"} onExit={() => setSellerMode(null)} />
         ) : sellerMode === "build" ? (
           <SellerFlow key={sellerSession} onExit={() => setSellerMode(null)} intro="Hi! I'll ask a few quick questions, one at a time, then show you a preview. Nothing goes live until you click Publish." />
         ) : sellerMode === "help" ? (

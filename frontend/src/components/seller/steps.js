@@ -1,5 +1,5 @@
 import { CATEGORIES, CITIES } from "../../api/listings";
-import { CONDITIONS, normalizePhone } from "../../api/seller";
+import { CONDITIONS, normalizePhone, toConditionValue } from "../../api/seller";
 
 /*
  * One question per step. Each step: { key, ask, input: "text"|"textarea"|"number"|"chips"|"photo"|"phone",
@@ -9,7 +9,7 @@ export const BUILD_STEPS = [
   { key: "title", ask: "Let's build your ad. What are you selling?", input: "text", placeholder: "e.g. Trek road bike, 54cm",
     validate: (v) => (v.trim().length < 3 ? "Give it a title of at least 3 characters." : v.length > 200 ? "Keep it under 200 characters." : null) },
   { key: "category", ask: "Which category fits best?", input: "chips", chips: CATEGORIES },
-  { key: "condition", ask: "What condition is it in?", input: "chips", chips: CONDITIONS },
+  { key: "condition", ask: "What condition is it in?", input: "chips", chips: CONDITIONS.map((c) => c.label), map: toConditionValue },
   { key: "price", ask: "What price are you asking (₹)?", input: "number", placeholder: "e.g. 14500",
     validate: (v) => { const n = Number(v); return !Number.isFinite(n) || n <= 0 ? "Enter a price greater than 0." : n > 1e8 ? "That price looks too high." : null; } },
   { key: "image", ask: "Add a photo. Ads with photos sell much faster.", input: "photo", skip: "Skip photo" },
