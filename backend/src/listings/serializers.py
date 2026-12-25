@@ -4,6 +4,39 @@ from rest_framework import serializers
 from .phones import normalize_indian_phone
 
 
+class ConditionField(serializers.ChoiceField):
+    """Stored values are new|like_new|good|fair|poor. As a fallback it also accepts the
+    display labels, case-insensitively ("Like new", "LIKE-NEW", "For parts" -> poor), and
+    gives a clear error listing the valid values (client-found bug, preview)."""
+
+    ALIASES = {"for parts": "poor", "for_parts": "poor", "parts": "poor", "not working": "poor",
+               "brand new": "new", "likenew": "like_new", "as new": "like_new"}
+
+    def __init__(self, **kwargs):
+        from .models import Listing
+        self._choices_model = Listing.Condition
+        super().__init__(choices=Listing.Condition.choices, **kwargs)
+
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            raw = data.strip()
+            key = raw.lower()
+            by_label = {label.lower(): value for value, label in self._choices_model.choices}
+            for candidate in (key, key.replace("-", "_").replace(" ", "_"), key.replace("-", " ")):
+                if candidate in self._choices_model.values:
+                    return candidate
+                if candidate in by_label:
+                    return by_label[candidate]
+                if candidate in self.ALIASES:
+                    return self.ALIASES[candidate]
+            if raw == "" and self.allow_blank:
+                return ""
+        valid = ", ".join(self._choices_model.values)
+        raise serializers.ValidationError(
+            f'"{data}" is not a valid condition. Use one of: {valid} '
+            f'(labels like "Like new" or "For parts" are also accepted).', code="invalid_choice")
+
+
 class SellerFieldsMixin(serializers.Serializer):
     """Phase 2A (#110): numbers are write-only (buyers use /contact/), the
     flags tell the UI which buttons to show, price must be > 0, and status is
@@ -12,6 +45,7 @@ class SellerFieldsMixin(serializers.Serializer):
     phone = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=20)
     whatsapp = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=20)
     status = serializers.CharField(read_only=True)
+    condition = ConditionField(required=False, allow_blank=True)
     has_phone = serializers.SerializerMethodField()
     has_whatsapp = serializers.SerializerMethodField()
     has_contact = serializers.SerializerMethodField()
