@@ -20,6 +20,7 @@ CONDITIONS = {
     "good": "good", "used": "good", "working": "good",
     "fair": "fair", "ok": "fair", "okay": "fair", "average": "fair",
     "poor": "poor", "bad": "poor", "damaged": "poor", "broken": "poor",
+    "for parts": "poor", "for_parts": "poor", "parts only": "poor", "not working": "poor",
 }
 
 # Path A asks for these in order (ADR 0003 §3). photos/contact are collected by the UI, not by chat.
