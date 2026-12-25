@@ -271,6 +271,9 @@ def search_comparables(query: str, django_url: str | None = None, timeout=COMPAR
     rows = data if isinstance(data, list) else data.get("results", [])
     points = []
     for row in rows:
+        # Privacy (bug A): only published listings are market prices; drafts must never be comparables.
+        if row.get("status") not in (None, "published"):
+            continue
         try:
             price = int(float(row.get("price")))
         except (TypeError, ValueError):

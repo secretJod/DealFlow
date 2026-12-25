@@ -314,3 +314,13 @@ def test_web_pages_for_other_models_are_ignored():
                                             web("Samsung S23 price", "₹45,000", "https://b.example")]})
     est = R.research(IP13, provider=provider, comparables=comparables_stub([]))
     assert est.suggested is None and est.sources == []
+
+
+def test_drafts_are_never_comparables():
+    class Resp:
+        def raise_for_status(self): pass
+        def json(self): return [{"id": 1, "title": "iPhone 13", "price": 30000, "status": "draft"},
+                                {"id": 2, "title": "iPhone 13", "price": 31000, "status": "published"},
+                                {"id": 3, "title": "iPhone 13", "price": 32000}]
+    pts = R.search_comparables("iPhone 13", "http://x", http=lambda *a, **k: Resp())
+    assert [p.source for p in pts] == ["listing:2", "listing:3"]

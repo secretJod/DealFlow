@@ -164,7 +164,7 @@ def test_edge_reject_goes_to_self_price():
 
 
 def test_edge_retry_asks_missing_details_then_researches_again():
-    s = Seller()
+    s = Seller(research=Researcher(result={**EST, "missing": ["brand", "accessories"]}))
     res = s.run(*HELP_START, {"type": "research"}, {"type": "reject", "choice": "retry"})
     assert res["state"]["node"] == "collect_details" and "box/accessories" in res["reply"]
     res = s.send(answer("box and bill included"))
@@ -397,3 +397,44 @@ def test_condition_chip_labels_map_to_backend_choices():
     for label, value in [("New", "new"), ("Like new", "like_new"), ("Good", "good"), ("Fair", "fair"),
                          ("For parts", "poor"), ("like_new", "like_new"), ("POOR", "poor")]:
         assert T.validate("condition", label) == (value, None)
+
+
+# ---- API scenario bugs (2026-12-25): contact loop, bare reject, bare retry ----
+def test_contact_saved_bool_survives_privacy_guard_and_reaches_preview():
+    from seller import api
+    g = W.build_graph(InMemorySaver(), research_fn=Researcher(), llm=None, writer=lambda f, p: None)
+    api.set_graph(g)
+    from app import app
+    c = app.test_client()
+    def step(ev, fields=None):
+        return c.post("/v2/seller/step", json={"draft_id": 9001, "event": ev,
+                                               "state": {"fields": fields or {}}}).get_json()
+    for ev in [{"type": "start"}, {"type": "choose", "path": "self"}, answer("iPhone 13"), answer("Mobiles"),
+               answer("Like new"), answer("30000"), answer("Pune"), answer("skip")]:
+        res = step(ev)
+    res = step({"type": "photos_saved", "count": 1}, {"has_photo": True})
+    assert res["state"]["pending_field"] == "contact"
+    res = step({"type": "contact_saved", "phone": True, "whatsapp": "9876543210"}, {"has_photo": True})
+    assert res["state"]["node"] == "preview", res["reply"]
+    assert "9876543210" not in str(res)
+
+
+def test_contact_saved_without_bools_keeps_django_flags():
+    s = Seller()
+    s.run({"type": "choose", "path": "self"}, answer("iPhone 13"), answer("Mobiles"), answer("good"),
+          answer("30000"), answer("Pune"), answer("skip"), {"type": "photos_saved", "count": 1})
+    res = s.send({"type": "contact_saved"}, flags={"has_phone": True})
+    assert res["state"]["node"] == "preview"
+
+
+def test_bare_reject_means_own_price():
+    s = Seller()
+    res = s.run(*HELP_START, {"type": "research"}, {"type": "reject"})
+    assert s.state["path"] == "self" and res["state"]["pending_field"] == "price"
+
+
+def test_bare_retry_reresearches_without_details_question_when_nothing_key_missing():
+    est = {**EST, "missing": ["accessories"]}
+    s = Seller(research=Researcher(result=est))
+    res = s.run(*HELP_START, {"type": "research"}, {"type": "reject", "choice": "retry"})
+    assert res["actions"] == ["reserve_research_attempt"] and "Tell me more" not in res["reply"]

@@ -81,8 +81,11 @@ def _flag_update(state, ev) -> dict | None:
     if t == "photos_saved":
         return {"photos": max(0, int(ev.get("count", 0))), "notice": "Photos saved."}
     if t == "contact_saved":
-        return {"has_phone": bool(ev.get("phone")), "has_whatsapp": bool(ev.get("whatsapp")),
-                "notice": "Contact details saved."}
+        # Booleans from the event win; if absent, keep what Django mirrored from the DB (state update).
+        phone, wa = ev.get("phone"), ev.get("whatsapp")
+        has_phone = phone if isinstance(phone, bool) else bool(state.get("has_phone"))
+        has_wa = wa if isinstance(wa, bool) else bool(state.get("has_whatsapp"))
+        return {"has_phone": has_phone, "has_whatsapp": has_wa, "notice": "Contact details saved."}
     if t == "research_exhausted":
         return {"research_attempts": max(state.get("research_attempts", 0), MAX_RESEARCH_ATTEMPTS)}
     return None
@@ -251,7 +254,8 @@ def decide(state: SellerState):
         fields = {**state.get("fields", {}), "price": est["suggested"], "price_source": "ai_suggested"}
         return {"fields": fields, "path": "self", "decision": "approve",
                 "notice": f"Great, {T.format_inr(est['suggested'])} it is."}
-    if (t == "reject" and choice == "own") or t == "own":
+    # A plain reject (no choice) means "I'll set my own price" (bug D: it used to re-show the proposal).
+    if (t == "reject" and choice in (None, "", "own")) or t == "own":
         return {"path": "self", "decision": "reject_self", "notice": "No problem, let's set it up your way."}
     if (t == "reject" and choice == "retry") or t == "retry":
         if exhausted:
@@ -260,7 +264,11 @@ def decide(state: SellerState):
         if text and not T.PHONE_RE.search(text):
             return {"extra_details": list(state.get("extra_details", [])) + [text[:500]], "decision": "retry",
                     "notice": ""}
-        return {"pending_field": "details", "decision": "retry", "notice": ""}
+        # No extra text: only ask for details that are actually missing; otherwise re-research right
+        # away with a re-phrased query (bug E: a bare retry showed "Tell me more…" every time).
+        if any(m in ("brand", "variant", "age_months") for m in est.get("missing", [])):
+            return {"pending_field": "details", "decision": "retry", "notice": ""}
+        return {"decision": "retry", "notice": ""}
     if t == "research_exhausted":
         return {"research_attempts": MAX_RESEARCH_ATTEMPTS, "path": "self", "decision": "give_up",
                 "notice": EXHAUSTED_MSG}
