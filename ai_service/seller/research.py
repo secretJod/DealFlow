@@ -374,14 +374,19 @@ def _sources(points: list[PricePoint], kept: list[int], limit=5) -> list[dict]:
         return []
     lo, hi = min(kept), max(kept)
     med = statistics.median(kept)
-    seen, out = set(), []
-    for p in sorted((p for p in points if lo <= p.price <= hi), key=lambda p: (p.kind != "listing", abs(p.price - med))):
-        if p.source in seen:
-            continue
-        seen.add(p.source)
-        out.append({"title": p.title[:120], "source": p.source, "price": p.price, "kind": p.kind})
-        if len(out) == limit:
-            break
+    # Show web sources too (orchestrator: the proposal must cite web prices when Tavily ran):
+    # alternate listing / web picks, each ordered by closeness to the median.
+    seen, groups = set(), {"listing": [], "web": []}
+    for p in sorted((p for p in points if lo <= p.price <= hi), key=lambda p: abs(p.price - med)):
+        if p.source not in seen:
+            seen.add(p.source)
+            groups["listing" if p.kind == "listing" else "web"].append(p)
+    out = []
+    while len(out) < limit and (groups["listing"] or groups["web"]):
+        for kind in ("listing", "web"):
+            if groups[kind] and len(out) < limit:
+                p = groups[kind].pop(0)
+                out.append({"title": p.title[:120], "source": p.source, "price": p.price, "kind": p.kind})
     return out
 
 

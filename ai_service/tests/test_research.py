@@ -324,3 +324,18 @@ def test_drafts_are_never_comparables():
                                 {"id": 3, "title": "iPhone 13", "price": 32000}]
     pts = R.search_comparables("iPhone 13", "http://x", http=lambda *a, **k: Resp())
     assert [p.source for p in pts] == ["listing:2", "listing:3"]
+
+
+def test_proposal_cites_web_sources_even_with_many_listings():
+    pts = [R.PricePoint(37000 + i * 200, f"listing:{i}", "iPhone 13 128GB", "listing") for i in range(2)]
+    provider = FakeProvider({"used price": [web("Apple iPhone 13 128GB used", f"₹{37100 + i * 100}",
+                                                f"https://w{i}.example") for i in range(4)]})
+    est = R.research(IP13, provider=provider, comparables=comparables_stub(pts))
+    kinds = [s["kind"] for s in est.sources]
+    assert "web_used" in kinds and "listing" in kinds and len(est.sources) <= 5
+    assert est.usage["web_skipped"] is None and est.usage["web_queries"] == 2
+
+
+def test_web_skipped_reason_is_logged_in_usage():
+    est = R.research(IP13, provider=R.NullSearch(), comparables=comparables_stub([]))
+    assert est.usage["web_skipped"] == "no_provider"
