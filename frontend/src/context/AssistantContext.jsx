@@ -1,14 +1,16 @@
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { loadSellerResume, saveSellerResume } from "../api/seller";
 
 // Global open/close state for the AI assistant panel, so any page can open it
 // (optionally with a prefilled question, e.g. from a listing page).
 const AssistantContext = createContext(null);
 
 export function AssistantProvider({ children }) {
-  const [open, setOpen] = useState(false);
+  // A seller flow in progress (draft id in sessionStorage) reopens after a reload.
+  const [open, setOpen] = useState(() => Boolean(loadSellerResume()?.id));
   const [draft, setDraft] = useState("");
   // Seller flows (Phase 2A): null = normal chat, "build" = AI Ad Builder, "help" = research → proposal.
-  const [sellerMode, setSellerMode] = useState(null);
+  const [sellerMode, setSellerMode] = useState(() => loadSellerResume()?.mode || null);
   const [sellerSession, setSellerSession] = useState(0); // bump to restart a flow
 
   const openAssistant = useCallback((prefill = "") => {
@@ -18,6 +20,7 @@ export function AssistantProvider({ children }) {
   }, []);
 
   const openSeller = useCallback((mode) => {
+    saveSellerResume(null); // an explicit Sell click starts a fresh draft
     setSellerMode(mode);
     setSellerSession((n) => n + 1);
     setOpen(true);

@@ -39,6 +39,7 @@ export const toConditionValue = (v) => {
 };
 // Mock only when asked for, and never in a production build.
 const USE_MOCK = !import.meta.env.PROD && import.meta.env.VITE_SELLER_MOCK === "true";
+export const SELLER_MOCK = USE_MOCK;
 
 // ── Mock research node ────────────────────────────────────────────────────
 const BASE_PRICES = { Electronics: 18000, Vehicles: 45000, Furniture: 9000, Fashion: 1500, Properties: 2500000 };
@@ -249,3 +250,31 @@ export function normalizePhone(input) {
 }
 
 export const formatPhone = (e164) => (e164 ? `${e164.slice(0, 3)} ${e164.slice(3, 8)} ${e164.slice(8)}` : "");
+
+// ── LangGraph seller agent (ADR 0003, Architect contract 2026-12-25) ─────────
+// Every seller step goes through POST /api/seller/step. Research is automatic; publish
+// only via POST /api/listings/drafts/<id>/publish/ (never POST /api/listings/ here).
+export async function sellerStep(draftId, event) {
+  const { data } = await api.post("/api/seller/step", { ...(draftId ? { draft_id: draftId } : {}), event });
+  return data;
+}
+/** Photo: multipart PATCH on the draft (the graph only gets photos_saved{count}). */
+export async function saveDraftPhoto(draftId, file) {
+  const form = new FormData();
+  form.append("image", file);
+  const { data } = await api.patch(`/api/listings/drafts/${draftId}/`, form);
+  return data;
+}
+/** Contact: the number goes to the draft only, never into a step event. */
+export async function saveDraftContact(draftId, { phone, whatsapp }) {
+  const { data } = await api.patch(`/api/listings/drafts/${draftId}/`, { contact_consent: true, phone, ...(whatsapp ? { whatsapp } : {}) });
+  return data;
+}
+export async function publishDraft(draftId) {
+  const { data } = await api.post(`/api/listings/drafts/${draftId}/publish/`, {});
+  return data;
+}
+// Resume after reload: only the draft id and path (no personal data, no token).
+const RESUME_KEY = "df-seller-draft";
+export const loadSellerResume = () => { try { return JSON.parse(sessionStorage.getItem(RESUME_KEY)) || null; } catch { return null; } };
+export const saveSellerResume = (v) => { try { if (v) sessionStorage.setItem(RESUME_KEY, JSON.stringify(v)); else sessionStorage.removeItem(RESUME_KEY); } catch { /* ignore */ } };

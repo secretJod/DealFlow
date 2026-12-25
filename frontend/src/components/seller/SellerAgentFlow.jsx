@@ -1,0 +1,386 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  conditionLabel, loadSellerResume, normalizePhone, publishDraft, saveDraftContact, saveDraftPhoto,
+  saveSellerResume, sellerStep,
+} from "../../api/seller";
+import { mediaUrl } from "../../api/client";
+import { formatPrice } from "../../lib/format";
+import { cn } from "../../lib/cn";
+import { Badge, Button, Icon } from "../ui";
+import { useToast } from "../ui/Toast";
+
+/*
+ * Server-driven seller assistant (ADR 0003, Architect contract 2026-12-25).
+ * Every step is POST /api/seller/step; the LangGraph agent decides what comes next and we render
+ * `reply` + a component picked by `ui.type`. Research runs automatically inside a step.
+ * Publish only via POST /api/listings/drafts/<id>/publish/.
+ */
+const MAX_PHOTO = 5 * 1024 * 1024;
+const PATH_LABEL = { self: "List it myself", help: "Help me sell (AI)" };
+const DECIDE_LABEL = { own: "Set my own price", retry: "Retry" };
+
+/** "**bold**" from the graph → <strong>. */
+function Rich({ text }) {
+  return String(text || "").split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
+    part.startsWith("**") ? <strong key={i}>{part.slice(2, -2)}</strong> : <span key={i}>{part}</span>);
+}
+
+const sourceHref = (s) => {
+  const src = String(s.source || s.url || "");
+  const m = src.match(/^listing:(\d+)$/);
+  return m ? `/listings/${m[1]}` : src;
+};
+const KIND = { listing: "DealFlow", web_used: "Web · used", web_new: "Web · new" };
+
+function SellerAgentFlow({ mode, onExit }) {
+  const toast = useToast();
+  const resume = useRef(loadSellerResume());
+  const [draftId, setDraftId] = useState(null);
+  const [log, setLog] = useState([]);
+  const [step, setStep] = useState(null); // last /api/seller/step response
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null); // { message, retry }
+  const [input, setInput] = useState("");
+  const [published, setPublished] = useState(null);
+  const endRef = useRef(null);
+
+  useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [log, step, busy]);
+
+  const say = (role, text) => text && setLog((l) => [...l, { role, text }]);
+
+  const send = useCallback(async (event, { echo, id } = {}) => {
+    if (echo) say("user", echo);
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await sellerStep(id ?? draftId, event);
+      setDraftId(res.draft_id);
+      saveSellerResume({ id: res.draft_id, mode });
+      say("bot", res.reply);
+      setStep(res);
+      setInput("");
+      return res;
+    } catch (err) {
+      const status = err.response?.status;
+      const data = err.response?.data || {};
+      if (data.draft_id) setDraftId(data.draft_id);
+      const message = status === 429 ? "You're going a bit fast. Wait a moment, then try again."
+        : data.reply || data.error?.message || "The assistant didn't answer. Please try again.";
+      setError({ message, retry: () => send(event, { id }) });
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }, [draftId, mode]);
+
+  // Start (or resume after a reload) once.
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    const r = resume.current;
+    if (r?.id && (!mode || r.mode === mode)) {
+      say("bot", "Welcome back! Picking up where you left off.");
+      send({ type: "resume" }, { id: r.id });
+      return;
+    }
+    (async () => {
+      const first = await send({ type: "start" }, { id: null });
+      if (first && mode && first.node === "choose_path") {
+        send({ type: "choose", path: mode === "help" ? "help" : "self" }, { echo: PATH_LABEL[mode === "help" ? "help" : "self"], id: first.draft_id });
+      }
+    })();
+  }, [mode, send]);
+
+  const ui = step?.ui || {};
+  const node = step?.node;
+
+  // ── Actions ────────────────────────────────────────────────────────────
+  const answer = (text, echo = text) => text.trim() && send({ type: "answer", text: text.trim() }, { echo });
+
+  const onChoice = (opt) => {
+    if (node === "choose_path") return send({ type: "choose", path: opt }, { echo: PATH_LABEL[opt] || opt });
+    if (node === "decide") {
+      if (opt === "approve") return send({ type: "approve" }, { echo: "Approve" });
+      if (opt === "own") return send({ type: "reject", choice: "own" }, { echo: DECIDE_LABEL.own });
+      if (opt === "retry") return send({ type: "reject", choice: "retry", ...(input.trim() ? { text: input.trim() } : {}) }, { echo: input.trim() ? `Retry: ${input.trim()}` : "Retry" });
+    }
+    return answer(opt, optionLabel(node, opt));
+  };
+
+  const onPhoto = async (file) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) return setError({ message: "That file isn't an image." });
+    if (file.size > MAX_PHOTO) return setError({ message: "Photos must be under 5 MB." });
+    setBusy(true);
+    try {
+      await saveDraftPhoto(draftId, file);
+    } catch {
+      setBusy(false);
+      return setError({ message: "Couldn't upload the photo. Please try again." });
+    }
+    setBusy(false);
+    send({ type: "photos_saved", count: 1 }, { echo: "📷 Photo added" });
+  };
+
+  const onContact = async ({ phone, whatsapp }) => {
+    setBusy(true);
+    try {
+      await saveDraftContact(draftId, { phone, whatsapp });
+    } catch (err) {
+      setBusy(false);
+      const d = err.response?.data || {};
+      return setError({ message: d.phone?.[0] || d.whatsapp?.[0] || "Couldn't save your number. Please try again." });
+    }
+    setBusy(false);
+    // Never send the number itself in a step event.
+    send({ type: "contact_saved", phone: true, whatsapp: Boolean(whatsapp) }, { echo: "📞 Contact details saved" });
+  };
+
+  const publish = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const listing = await publishDraft(draftId);
+      setPublished(listing);
+      saveSellerResume(null);
+      say("bot", "🎉 Your ad is live!");
+      toast.success("Listing published");
+    } catch (err) {
+      const d = err.response?.data || {};
+      if (d.error?.code === "incomplete") setError({ message: `Fill in the missing details first: ${(d.error.missing || []).join(", ")}.` });
+      else if (d.condition?.[0]) setError({ message: d.condition[0] });
+      else if (err.response?.status === 409) { say("bot", d.reply); if (d.ui) setStep((s) => ({ ...s, ui: d.ui })); }
+      else setError({ message: d.reply || d.error?.message || "Couldn't publish. Please try again.", retry: publish });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const restart = () => { saveSellerResume(null); onExit?.(); };
+
+  // ── Render ─────────────────────────────────────────────────────────────
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center justify-between border-b border-border px-4 py-2 text-xs text-muted">
+        <span className="flex items-center gap-1"><Icon name="sparkles" size={14} className="text-brand-600" /> Seller assistant{mode ? ` · ${PATH_LABEL[mode === "help" ? "help" : "self"]}` : ""}</span>
+        <button type="button" onClick={restart} className="hover:text-fg">Exit seller mode</button>
+      </div>
+      <div className="flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
+        {log.map((m, i) => (
+          <div key={i} className={cn("max-w-[85%] whitespace-pre-line rounded-2xl px-3 py-2 text-sm", m.role === "user" ? "ml-auto bg-brand-600 text-white" : "bg-surface-2 text-fg")}>
+            <Rich text={m.text} />
+          </div>
+        ))}
+        {busy && (
+          <div className="flex items-center gap-2 text-sm text-muted" role="status">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-brand-500" /> {node === "collect_details" && step?.state?.pending_field === "age_months" ? "Researching market prices… (up to ~10 s)" : "Thinking…"}
+          </div>
+        )}
+        {!busy && !published && ui.type === "proposal" && <Proposal ui={ui} onChoice={onChoice} />}
+        {!busy && !published && ui.type === "preview" && step?.card && (
+          <Preview card={step.card} options={ui.options || []} image={step.draft?.image} onEvent={(ev, echo) => send(ev, { echo })} onPublish={publish} />
+        )}
+        {published && (
+          <div className="rounded-2xl border border-border bg-surface p-4 text-sm">
+            <p className="font-semibold text-fg">Published!</p>
+            <Link to={`/listings/${published.id}`} className="text-brand-600 hover:underline">View your listing</Link>
+          </div>
+        )}
+        <div ref={endRef} />
+      </div>
+
+      {!published && (
+        <div className="space-y-2 border-t border-border p-3">
+          {error && (
+            <p role="alert" className="flex items-center justify-between gap-2 text-sm text-danger">
+              <span>{error.message}</span>
+              {error.retry && <Button size="sm" variant="secondary" onClick={error.retry}>Try again</Button>}
+            </p>
+          )}
+          {!busy && <StepInput ui={ui} node={node} input={input} setInput={setInput} onChoice={onChoice} onAnswer={answer} onPhoto={onPhoto} onContact={onContact} field={step?.state?.pending_field} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const toValue = (opt) => ({ new: "new", "like new": "like_new", good: "good", fair: "fair", poor: "poor" }[String(opt).toLowerCase()]);
+const optionLabel = (node, opt) => {
+  if (node === "choose_path") return PATH_LABEL[opt] || opt;
+  if (node === "decide") return DECIDE_LABEL[opt] || opt;
+  return conditionLabel(toValue(opt)) || opt;
+};
+
+function StepInput({ ui, node, input, setInput, onChoice, onAnswer, onPhoto, onContact, field }) {
+  if (ui.type === "choices") {
+    const left = ui.attempts_left;
+    return (
+      <div className="space-y-2">
+        {node === "decide" && ui.options?.includes("retry") && (
+          <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Optional: more details for the retry (model, age, accessories)"
+            className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-sm" aria-label="Extra details for retry" />
+        )}
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Choose an option">
+          {(ui.options || []).map((o) => (
+            <Button key={o} size="sm" variant="secondary" onClick={() => onChoice(o)}>
+              {optionLabel(node, o)}{o === "retry" && left != null ? ` (${left} left)` : ""}
+            </Button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (ui.type === "upload_photos") {
+    return (
+      <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-border p-4 text-sm text-muted hover:bg-surface-2">
+        <Icon name="plus" size={16} /> Upload a photo (JPG/PNG, max 5 MB)
+        <input type="file" accept="image/*" className="sr-only" aria-label="Upload photo" onChange={(e) => onPhoto(e.target.files?.[0])} />
+      </label>
+    );
+  }
+  if (ui.type === "contact_form") return <ContactForm onSave={onContact} />;
+  if (ui.type === "text") {
+    const skippable = field === "description" || field === "variant";
+    return (
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); onAnswer(input); }}>
+        <input autoFocus value={input} onChange={(e) => setInput(e.target.value)} aria-label="Your answer" placeholder="Type your answer…"
+          className="h-10 flex-1 rounded-lg border border-border bg-surface px-3 text-sm" />
+        {skippable && <Button type="button" variant="ghost" size="sm" onClick={() => onAnswer("skip", "Skip")}>Skip</Button>}
+        <Button type="submit" size="sm" disabled={!input.trim()}>Send</Button>
+      </form>
+    );
+  }
+  return null;
+}
+
+function ContactForm({ onSave }) {
+  const [consent, setConsent] = useState(false);
+  const [phone, setPhone] = useState("");
+  const [same, setSame] = useState(true);
+  const [wa, setWa] = useState("");
+  const [err, setErr] = useState("");
+  const submit = (e) => {
+    e.preventDefault();
+    const p = normalizePhone(phone);
+    if (!consent) return setErr("Tick the box to show your number to logged-in buyers.");
+    if (!p) return setErr("Enter a 10-digit Indian mobile number.");
+    const w = same ? p : wa.trim() ? normalizePhone(wa) : "";
+    if (wa.trim() && !same && !w) return setErr("Enter a valid WhatsApp number, or leave it empty.");
+    setErr("");
+    onSave({ phone: p, whatsapp: w });
+  };
+  return (
+    <form onSubmit={submit} className="space-y-2 text-sm" aria-label="Contact details">
+      <label className="flex items-start gap-2"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-1" />
+        <span>Show my number to logged-in buyers (only after they click "Show number").</span></label>
+      <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder="98765 43210" aria-label="Phone number" className="h-10 w-full rounded-lg border border-border bg-surface px-3" />
+      <label className="flex items-center gap-2"><input type="checkbox" checked={same} onChange={(e) => setSame(e.target.checked)} /> Same number on WhatsApp</label>
+      {!same && <input value={wa} onChange={(e) => setWa(e.target.value)} inputMode="tel" placeholder="WhatsApp number (optional)" aria-label="WhatsApp number" className="h-10 w-full rounded-lg border border-border bg-surface px-3" />}
+      {err && <p role="alert" className="text-danger">{err}</p>}
+      <Button type="submit" size="sm">Save contact</Button>
+    </form>
+  );
+}
+
+function Proposal({ ui, onChoice }) {
+  return (
+    <div className="overflow-hidden rounded-2xl border border-brand-200 bg-surface shadow-card dark:border-brand-800" aria-label="Price proposal">
+      <div className="flex items-center justify-between bg-brand-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-brand-700 dark:bg-brand-900/30 dark:text-brand-300">
+        <span className="flex items-center gap-1"><Icon name="sparkles" size={14} /> Price suggestion</span>
+        <Badge tone={ui.confidence === "high" ? "success" : "brand"}>{ui.confidence} confidence</Badge>
+      </div>
+      <div className="p-4">
+        <p className="text-xs text-muted">Suggested price</p>
+        <p className="text-3xl font-extrabold text-fg">{formatPrice(ui.suggested)}</p>
+        <p className="mt-1 text-sm text-muted">Fair range: <strong className="text-fg">{formatPrice(ui.low)} – {formatPrice(ui.high)}</strong></p>
+        {ui.sources?.length > 0 && (
+          <>
+            <h4 className="mt-4 text-sm font-semibold text-fg">Sources</h4>
+            <ul className="mt-1 space-y-1 text-sm">
+              {ui.sources.slice(0, 6).map((s, i) => {
+                const href = sourceHref(s);
+                return (
+                  <li key={i} className="flex items-center gap-2">
+                    <Badge>{KIND[s.kind] || s.kind}</Badge>
+                    {href.startsWith("/") ? <Link to={href} className="truncate text-brand-600 hover:underline">{s.title}</Link>
+                      : <a href={href} target="_blank" rel="noopener noreferrer" className="truncate text-brand-600 hover:underline">{s.title}</a>}
+                    {s.price != null && <span className="ml-auto shrink-0 text-muted">{formatPrice(s.price)}</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+        <div className="mt-4 flex flex-wrap gap-2">
+          {(ui.options || []).map((o) => (
+            <Button key={o} size="sm" variant={o === "approve" ? "primary" : "secondary"} onClick={() => onChoice(o)}>
+              {o === "approve" ? "Approve" : o === "own" ? "Reject: set my own price" : `Reject: retry (${ui.attempts_left} left)`}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Preview({ card, options, image, onEvent, onPublish }) {
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(card.title || "");
+  const [desc, setDesc] = useState(card.description || "");
+  const [showOriginal, setShowOriginal] = useState(false);
+  const has = (o) => options.includes(o);
+  const t = showOriginal ? card.original_title : card.title;
+  const d = showOriginal ? card.original_description : card.description;
+  const saveEdit = () => {
+    if (title.trim() !== card.title) onEvent({ type: "edit", field: "title", text: title.trim() }, "✏️ Edited the title");
+    if (desc.trim() !== card.description) onEvent({ type: "edit", field: "description", text: desc.trim() }, "✏️ Edited the description");
+    setEditing(false);
+  };
+  return (
+    <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-card" aria-label="Ad preview">
+      {image && <img src={mediaUrl(image)} alt="" className="aspect-[4/3] w-full object-cover" />}
+      <div className="space-y-2 p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xl font-extrabold text-fg">{formatPrice(card.price)}</span>
+          {card.condition && <Badge>{conditionLabel(card.condition)}</Badge>}
+          <Badge tone="brand">{card.text_source === "ai" ? "AI-polished, facts unchanged" : card.text_source === "edited" ? "Your edit" : "Your original text"}</Badge>
+        </div>
+        {editing ? (
+          <div className="space-y-2">
+            <input value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Ad title" className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-sm" />
+            <textarea value={desc} onChange={(e) => setDesc(e.target.value)} rows={6} aria-label="Ad description" className="w-full rounded-lg border border-border bg-surface p-3 text-sm" />
+            <p className="text-xs text-muted">Don't type phone numbers here: they're hidden automatically. Buyers reach you via "Show number".</p>
+            <div className="flex gap-2"><Button size="sm" onClick={saveEdit}>Save edit</Button><Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button></div>
+          </div>
+        ) : (
+          <>
+            <h3 className="font-semibold text-fg">{t}</h3>
+            <p className="whitespace-pre-line text-sm text-muted">{d}</p>
+            <p className="text-xs text-muted"><Icon name="pin" size={12} /> {card.location} · {card.category}</p>
+            {card.ai_title && card.original_title && (
+              <button type="button" className="text-xs text-brand-600 hover:underline" onClick={() => setShowOriginal((s) => !s)}>
+                {showOriginal ? "Show the version that will be published" : "Show my original text"}
+              </button>
+            )}
+          </>
+        )}
+        {!editing && (
+          <div className="space-y-2 pt-2">
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Choose ad text">
+              {has("use_ai_text") && <Button size="sm" variant="secondary" onClick={() => onEvent({ type: "use_ai_text" }, "Use AI text")}>Use AI text</Button>}
+              {has("edit") && <Button size="sm" variant="secondary" onClick={() => { setTitle(card.title || ""); setDesc(card.description || ""); setEditing(true); }}>Edit</Button>}
+              {has("keep_original") && <Button size="sm" variant="secondary" onClick={() => onEvent({ type: "keep_original" }, "Keep original")}>Keep original</Button>}
+              {has("rewrite") ? <Button size="sm" variant="secondary" onClick={() => onEvent({ type: "rewrite" }, "Rewrite")}>Rewrite ({card.rewrites_left} left)</Button>
+                : <Button size="sm" variant="secondary" disabled>No rewrites left</Button>}
+            </div>
+            {has("publish") && <Button className="w-full" onClick={onPublish}>Publish</Button>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default SellerAgentFlow;
