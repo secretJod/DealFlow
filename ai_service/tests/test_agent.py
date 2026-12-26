@@ -287,3 +287,10 @@ def test_approve_carries_understood_into_ad_facts():
 def test_llm_empty_result_falls_back_to_regex():
     used, _, usage = AE.extract_prices(PAGES[:1], SHINE, lambda t, p: ({"prices": []}, {}))
     assert [p["price"] for p in used] == [62000] and usage == {**usage, "llm_pages": 0, "fallback_pages": 1}
+
+
+def test_usage_dropped_when_it_is_just_the_item_type():
+    llm = lambda t, p: ({"brand": "Honda", "usage": "bike"}, {})
+    assert "usage" not in AU.understand("honda bike", None, llm)[0]
+    llm = lambda t, p: ({"brand": "Honda", "usage": "daily office commute"}, {})
+    assert AU.understand("honda bike daily office", None, llm)[0]["usage"] == "daily office commute"

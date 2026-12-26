@@ -212,6 +212,12 @@ def _clean_llm(data: dict) -> dict:
                 continue
         elif k in ("defects", "accessories"):
             v = [str(i)[:60] for i in (v if isinstance(v, list) else [v]) if str(i).strip()][:8]
+        elif k == "usage":
+            v = str(v).strip()[:80]
+            # only real usage ("daily office commute", "used 2 hrs a day"), not the item type ("bike")
+            if not re.search(r"\d|daily|weekly|weekend|rarely|occasional|commute|office|gaming|hours?|hrs|"
+                             r"owner|personal|light|heavy|roz|kabhi", v, re.I):
+                continue
         elif k == "confidence":
             v = {str(a): float(b) for a, b in v.items() if isinstance(b, (int, float))} if isinstance(v, dict) else None
             if not v:
