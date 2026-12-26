@@ -89,7 +89,7 @@ The scripts (`seller_research.js`, `seller_eval.py`, `seller_queries.json`) get 
 | Field | Meaning |
 |---|---|
 | `usage.timings_ms.{understand, clarify, plan_queries, web_research, extract_prices, combine, propose}` | ms per node, for the nodes that ran this turn |
-| `usage.tavily_credits` | credits spent this turn (cache hits = 0) |
+| `usage.tavily_credits` | credits spent this turn (cache hits = 0). The Django counter `SEARCH_MONTHLY_LIMIT` (listings/search_usage.py) now counts **credits**, not calls, with the same math as §8.3 |
 
 **Proposal latency** = the sum of `timings_ms` over the turns from the last seller input (the free text or the clarify answer) to the `price_proposal`. **The seller's thinking time at `clarify` is excluded.**
 
@@ -111,7 +111,7 @@ Tavily prices (verify on the day of measurement on Tavily's pricing page): searc
 credits_per_attempt  = 2 × uncached_queries (2–4)  +  1 if /extract was needed (top 3 URLs)
 worst_case_attempt   = 2 × 4 + 1 = 9 credits          typical (3 queries, raw content OK) = 6
 worst_case_listing   = 3 attempts × 9 = 27 credits
-proposals_per_month  = TAVILY_MAX_MONTHLY ÷ mean(usage.tavily_credits per proposal)   # 900 ÷ 6–9 ≈ 100–150
+proposals_per_month  = SEARCH_MONTHLY_LIMIT ÷ mean(usage.tavily_credits per proposal)   # 900 ÷ 6–9 ≈ 100–150
 ```
 This is about **5–9× the old basic-depth plan** (≤ 2 credits per proposal, ≈ 450+ proposals/month). That's the price of always searching at advanced depth on the help path.
 
