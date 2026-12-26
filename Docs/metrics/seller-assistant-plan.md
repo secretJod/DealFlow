@@ -89,7 +89,7 @@ The scripts (`seller_research.js`, `seller_eval.py`, `seller_queries.json`) get 
 | Field | Meaning |
 |---|---|
 | `usage.timings_ms.{understand, clarify, plan_queries, web_research, extract_prices, combine, propose}` | ms per node, for the nodes that ran this turn |
-| `usage.tavily_credits` | credits spent this turn (cache hits = 0). The Django counter `SEARCH_MONTHLY_LIMIT` (listings/search_usage.py) now counts **credits**, not calls, with the same math as §8.3 |
+| `usage.tavily_credits` | credits spent this turn (cache hits = 0). The Django counter `SEARCH_MONTHLY_LIMIT` (listings/search_usage.py) **will count credits** (not calls), with the same math as §8.3, once Backend's credit-weighting PR lands. Until then it counts calls |
 
 **Proposal latency** = the sum of `timings_ms` over the turns from the last seller input (the free text or the clarify answer) to the `price_proposal`. **The seller's thinking time at `clarify` is excluded.**
 
