@@ -206,3 +206,60 @@ tokens). The worst case is 6 Tavily credits per listing; the global cap of 900/m
 − The AI service now needs DB access (`DATABASE_URL`, schema `langgraph`) and grows by ~30 MB disk / ~80 MB RAM.
 − A new external dependency and secret (`TAVILY_API_KEY`; the free tier needs no card).
 − Web price parsing is heuristic; quality is measured in QA (#112) on 20 sample products.
+
+## 8. Amendment 2026-12-27: the "Help me sell" path becomes a web-research agent
+
+**Status:** accepted (client requirement 2026-12-27). LangGraph, Tavily and Groq are kept (client choices).
+**Scope:** only the `help` path. The `self` path, `decide`, `write_ad`, `preview` and `publish` keep their contracts.
+
+### 8.1 New help-path graph
+
+```
+choose_path ──help──▶ understand ──▶ clarify? ──▶ plan_queries ──▶ web_research ──▶ extract_prices ──▶ combine ──▶ propose ──▶ decide
+                      (LLM JSON)    (interrupt,   (LLM, 2-4 q)    (Tavily advanced, (LLM per page,    (web + published
+                                     ≤2 questions)                 parallel, cached)  outliers out)     exact listings)
+decide ──retry──▶ plan_queries (broader, never same queries; attempts ≤ 3 server-side)
+decide ──approve──▶ ad_builder ▶ write_ad ▶ preview ▶ publish   (unchanged)
+```
+
+`collect_details` stays for the `self` path and as the fallback when the LLM is down (it asks the old field-by-field questions).
+
+### 8.2 State additions (`SellerState`)
+
+| key | type | written by |
+|---|---|---|
+| `free_text` | str | the first help message, verbatim (stored only in the checkpoint; never sent to Tavily) |
+| `understood` | dict (schema below) | `understand`, seller edits via `{type:"edit_understood", fields:{…}}` |
+| `clarify_asked` | list[str] | `clarify` (never asks the same field twice) |
+| `queries` / `query_history` | list[str] / list[list[str]] | `plan_queries` |
+| `pages` | list[{url,title,content}] | `web_research` (content trimmed to 6 kB/page) |
+| `web_prices` | list[PricePoint] | `extract_prices` |
+| `estimate` | {low,suggested,high,confidence,reasons[],sources[],missing[]} | `combine` |
+| `timings_ms` | dict node→ms | every new node; copied into `proposal.usage.timings_ms` |
+
+**`understood` schema** (Groq JSON mode, validated with pydantic; unknown → null, never guessed):
+`category, brand, model, variant, year, age_months, km, usage, condition (new|like_new|good|fair|poor), defects[], city, accessories[], confidence{field:0-1}`.
+Mapping rule examples: "some scratch" → condition `good`, defects `["cosmetic scratches"]`; "2 years old" → age_months 24; "mumbai" → city "Mumbai".
+
+### 8.3 Node contracts
+
+1. **understand** (LLM, temperature 0, JSON schema). Merges into `state.fields` (title is built as `brand model variant`). Emits `ui:"understood_card"` with `understood` so the UI shows "Here's what I understood" (editable). No interrupt of its own: the card is shown together with the clarify question or the research progress.
+2. **clarify** (interrupt). `CRITICAL = {vehicle:[model, km], phone:[model, storage], laptop:[model], default:[model]}`. Asks only fields in CRITICAL that are null *and* not in `clarify_asked`, **max 2 per turn, max 1 turn**. The question offers choices when the LLM can list them (e.g. "Which Honda model: Shine, Unicorn, Activa, SP 125? And roughly how many km?"). The answer is free text and goes back through `understand` (merge-only). Seller may skip.
+3. **plan_queries** (LLM, fallback to templates). 2-4 queries: ≥1 used-price query with city, ≥1 resale/age query, 1 new-price query (depreciation reference). `include_domains` per category: vehicles → olx.in, bikedekho.com, bikewale.com, cardekho.com, carwale.com, droom.in; phones/laptops → olx.in, cashify.in, quikr.com, smartprix.com; furniture → olx.in, quikr.com, pepperfry.com. Retry: attempt N must produce a query set not in `query_history` (broaden: drop city, add year range, drop include_domains).
+4. **web_research** (Backend's Tavily client): `search_depth="advanced"`, `include_raw_content=True`, `max_results=5`, queries in parallel (thread pool, 8 s timeout each); if raw content is empty, `/extract` on the top 3 URLs. Cache key `sha256(query+domains+depth)`, TTL 24 h. Budget guard `TAVILY_MAX_MONTHLY` stays; when exhausted the node returns `pages=[]` with `missing=["web budget exhausted"]` (no crash). **The help path never skips web research** (no `enough_comparables` short-cut).
+5. **extract_prices** (LLM over each page, ≤6 kB): returns `[{price, url, title, year, km, condition, kind: used|new}]`. Only prices literally present in the text are accepted (the number must appear in the page string — anti-hallucination check). `kind=new` (on-road/ex-showroom/MRP) goes to the depreciation reference only. Outliers: drop outside 1.5×IQR (≥4 points) or outside 0.4×–2.5× median (fewer points).
+6. **combine** (deterministic Python, no LLM): used web prices + **published, exact-match** DealFlow listings (existing `is_match`). Adjustments (documented constants): age vs the comparable's year, condition multiplier (like_new 1.0, good 0.92, fair 0.82, poor 0.6), km band for vehicles, city ±0 by default. Output low/suggested/high (P25/median/P75 after adjustment), `confidence` = high (≥5 points, 2+ sources) / medium (3-4) / low (<3). `reasons` 3-5 bullets referencing the seller's details. If thin, `missing` says exactly what (e.g. "no used Shine prices for 2022-2023 found; only the new ex-showroom price ₹79k").
+7. **propose** renders estimate → text + `ui:"price_proposal"` with clickable `sources` (url, title, price, kind). Groq only phrases; numbers come from `combine`.
+
+### 8.4 Retry, budget, latency
+
+* retry → `plan_queries` with `attempt+1`; a fingerprint identical to the last estimate does not spend an attempt (existing rule); `research_attempts ≤ 3` (Django enforces too).
+* Target **< 15 s** total: understand ≤1.5 s, plan ≤1 s, web_research ≤8 s (parallel), extract ≤3 s (parallel per page), combine <50 ms. `usage.timings_ms` and `usage.tavily_credits` reported per turn.
+
+### 8.5 Ownership
+
+Architect: this design, review of every PR. Backend: `ai_service/seller/web.py` Tavily advanced/extract client + 24 h cache + budget, Django draft JSON field `understood` (mirrored like `fields`). AI nodes (understand/clarify/plan/extract/combine) are implemented in `ai_service/seller/agent/` against this contract — Backend owns them unless the orchestrator reassigns. Frontend: free-text first box, understood card (editable → `edit_understood`), proposal with source links. QA: Playwright bike example with live Tavily, assert ≥1 web source link. Docs-Perf: feature doc + latency/credits table.
+
+### 8.6 Tests (required before merge)
+
+10 free-text extraction cases (bike, phone, laptop, sofa; Hinglish/typos) with a recorded Groq fixture; mocked Tavily → price extraction + outlier removal + new-price exclusion; retry changes queries; budget exhausted path; clarify never re-asks a provided field; timings present in usage.
