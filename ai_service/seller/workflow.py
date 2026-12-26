@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import inspect
 import os
+import time
 from typing import Any, Callable, Literal, Optional, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -21,6 +22,11 @@ from langgraph.types import Command, interrupt
 from . import ad_writer as AW
 from . import research as research_mod
 from . import tools as T
+from .agent import clarify as AC
+from .agent import combine as AX
+from .agent import extract as AE
+from .agent import plan as AP
+from .agent import understand as AU
 
 log = logging.getLogger("seller.workflow")
 
@@ -60,6 +66,23 @@ class SellerState(TypedDict, total=False):
     ad_facts_key: Optional[str]         # facts the current ai_text was written from
     rewrite_requested: bool
     ad_usage: dict                      # last write_ad call: status, problems, tokens, latency
+    # help-path web-research agent (ADR 0003 §8.2)
+    free_text: str                      # first help message (checkpoint only; never sent to Tavily/Django)
+    understood: dict
+    understand_tries: int
+    clarify_asked: list[str]
+    clarify_turns: int
+    agent_failed: bool                  # LLM+rules couldn't read the item: fall back to collect_details
+    extra_merged: int                   # extra_details already merged into understood
+    queries: list[str]
+    query_domains: Optional[list[str]]
+    query_history: list[list[str]]
+    pages: list[dict]                   # cleared after extract_prices (keeps checkpoints small)
+    web_missing: list[str]
+    web_usage: dict
+    web_prices: list[dict]
+    new_prices: list[dict]
+    timings_ms: dict
 
 
 def initial_state() -> SellerState:
@@ -223,6 +246,8 @@ def make_propose_node(llm: Callable | None):
         if state.get("research_runs", 0) >= MAX_RESEARCH_RUNS:
             left = 0
         options = ["approve", "own"] + (["retry"] if left > 0 else [])
+        if "reasons" in est:   # web-research agent estimate (ADR §8.3.7): numbers only from combine
+            return {"proposal": agent_proposal(est, options, left), "decision": None}
         if est.get("suggested") is None:
             missing = ", ".join(research_mod.ASKABLE[m] for m in est.get("missing", []) if m in research_mod.ASKABLE)
             text = "I couldn't find enough reliable prices for this item yet."
@@ -272,6 +297,8 @@ def decide(state: SellerState):
     if t == "research_exhausted":
         return {"research_attempts": MAX_RESEARCH_ATTEMPTS, "path": "self", "decision": "give_up",
                 "notice": EXHAUSTED_MSG}
+    if t == "edit_understood" and state.get("understood") is not None:
+        return _edit_understood(state, ev, at_decide=True)
     return _flag_update(state, ev) or {}
 
 
@@ -375,8 +402,260 @@ def publish(state: SellerState):
     return {"published": True, "decision": "published"}
 
 
+# --------------------------------------------------------------------------- web-research agent (ADR §8)
+ASK_FREE_TEXT = ("Tell me about it in one message, like you'd tell a friend: what it is, how old, its condition "
+                 "and your city. E.g. \"my bike honda shine 2 years old some scratch mumbai\".")
+NOT_UNDERSTOOD = ("Sorry, I couldn't tell what you're selling. Could you say the item and brand, e.g. "
+                  "\"Samsung Galaxy S23 phone, 1 year old, Pune\"?")
+
+
+class Agent:
+    """Dependencies of the help-path agent (all injectable for tests)."""
+
+    def __init__(self, llm_json: Callable | None = None, fetch: Callable | None = None,
+                 comparables: Callable | None = None):
+        from . import web
+        self.llm_json = llm_json
+        self.fetch = fetch or web.fetch_pages
+        self.comparables = comparables or research_mod.search_comparables
+
+
+def _timed(state, name, start, extra=None):
+    t = dict(state.get("timings_ms") or {})
+    t[name] = int((time.monotonic() - start) * 1000) + (extra or 0)
+    return t
+
+
+def _bare_km(text):
+    import re
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(k|thousand|hazar)?\b", text.lower())
+    if not m:
+        return None
+    n = float(m.group(1))
+    return int(n * 1000) if m.group(2) else int(n) if n >= 100 else None
+
+
+def _apply_understood(state, u):
+    fields = {**state.get("fields", {}), **AU.to_fields(u)}
+    for k in ("km", "year", "defects", "accessories", "model"):   # richer ad facts (write_ad)
+        if u.get(k) not in (None, "", []):
+            fields[k] = u[k]
+    return {"understood": u, "fields": fields}
+
+
+def _edit_understood(state, ev, at_decide=False):
+    edits = {k: v for k, v in (ev.get("fields") or {}).items() if k in AU.KEYS and k != "confidence"}
+    if not edits:
+        return {"notice": ""}
+    before = dict(state.get("understood") or {})
+    u = AU.merge(before, AU._clean_llm(edits), override=True)
+    upd = {**_apply_understood(state, u), "notice": "Updated."}
+    if at_decide:
+        critical = set(AC.critical_fields(u)) | {"age_months", "year", "condition"}
+        if any(before.get(k) != u.get(k) for k in critical):
+            upd["decision"] = "retry"
+            upd["notice"] = "Updated, let me check the price again."
+        else:
+            upd["decision"] = None
+    return upd
+
+
+def make_understand_node(agent: Agent):
+    def understand(state: SellerState):
+        ev = interrupt({"node": "understand", "reply": _prefix(state, ASK_FREE_TEXT),
+                        "ui": {"type": "free_text", "field": "free_text"}, "actions": []})
+        upd = _flag_update(state, ev)
+        if upd:
+            return upd
+        if ev.get("type") == "edit_understood":
+            out = _edit_understood(state, ev)
+            return {**out, "free_text": "(edited)"} if out.get("understood") else out
+        if ev.get("type") not in ("answer", "message"):
+            return {}
+        text = T._clean(ev.get("text"))
+        if not text:
+            return {"notice": ""}
+        if T.PHONE_RE.search(text):
+            return {"notice": "Please don't type phone numbers in chat. Use the contact form instead."}
+        start = time.monotonic()
+        u, usage = AU.understand(text, {}, agent.llm_json)
+        if not (u.get("brand") or u.get("model") or u.get("category")):
+            tries = state.get("understand_tries", 0) + 1
+            if tries >= 2:   # fall back to the field-by-field questions
+                return {"agent_failed": True, "understand_tries": tries, "notice": "Let's go step by step."}
+            return {"understand_tries": tries, "notice": NOT_UNDERSTOOD.split(" Could")[0]}
+        return {**_apply_understood(state, u), "free_text": text[:1500], "notice": "",
+                "timings_ms": _timed(state, "understand", start)}
+    return understand
+
+
+def make_clarify_node(agent: Agent):
+    def clarify(state: SellerState):
+        u = state.get("understood") or {}
+        ask = AC.missing_critical(u, state.get("clarify_asked"))
+        if not ask:
+            return {"clarify_turns": state.get("clarify_turns", 0) + 1}
+        q, choices = AC.question(ask, u)
+        ev = interrupt({"node": "clarify", "reply": _prefix(state, f"Here's what I understood: {AU.summary(u)}. {q}"),
+                        "ui": {"type": "clarify", "fields": ask, "choices": choices}, "actions": []})
+        upd = _flag_update(state, ev)
+        if upd:
+            return upd
+        if ev.get("type") == "edit_understood":
+            return _edit_understood(state, ev)
+        asked = list(dict.fromkeys(list(state.get("clarify_asked") or []) + ask))
+        turns = state.get("clarify_turns", 0) + 1
+        if ev.get("type") == "skip":
+            return {"clarify_asked": asked, "clarify_turns": turns, "notice": ""}
+        text = T._clean(ev.get("text"))
+        if ev.get("type") not in ("answer", "message") or not text:
+            return {}
+        if T.PHONE_RE.search(text):
+            return {"notice": "Please don't type phone numbers in chat."}
+        start = time.monotonic()
+        new, _ = AU.understand(text, u, agent.llm_json)
+        if "km" in ask and not new.get("km") and _bare_km(text):
+            new["km"] = _bare_km(text)
+        if "model" in ask and not new.get("model"):
+            # a short bare answer ("Shine") is the model; longer text without one stays unknown
+            words = [w for w in text.split() if not any(c.isdigit() for c in w)]
+            if 0 < len(words) <= 3:
+                new["model"] = " ".join(words).title()[:40]
+        return {**_apply_understood(state, new), "clarify_asked": asked, "clarify_turns": turns, "notice": "",
+                "timings_ms": _timed(state, "clarify_understand", start)}
+    return clarify
+
+
+def make_agent_research_node(agent: Agent):
+    def agent_research(state: SellerState):
+        """Reserve an attempt (Django enforces the cap), then hand over to plan_queries."""
+        if state.get("research_attempts", 0) >= MAX_RESEARCH_ATTEMPTS:
+            return {"path": "self", "decision": "give_up", "notice": EXHAUSTED_MSG}
+        ev = interrupt({"node": "research", "reply": _prefix(state, "Thanks! Let me search the web for prices…"),
+                        "ui": {"type": "loading"}, "actions": ["reserve_research_attempt"],
+                        "event": {"type": "research"}, "understood": state.get("understood")})
+        if ev.get("type") == "research_exhausted":
+            return {"research_attempts": MAX_RESEARCH_ATTEMPTS, "path": "self", "decision": "give_up",
+                    "notice": EXHAUSTED_MSG}
+        if ev.get("type") not in ("research", "run_research"):
+            return _flag_update(state, ev) or {}
+        keep = {k: v for k, v in (state.get("timings_ms") or {}).items() if k in ("understand", "clarify_understand")}
+        first = not state.get("query_history")
+        upd = {"decision": "reserved", "research_runs": state.get("research_runs", 0) + 1,
+               "timings_ms": keep if first else {}}
+        extra = state.get("extra_details") or []
+        if len(extra) > state.get("extra_merged", 0):   # retry text ("it's the 125cc one") refines understanding
+            u = state.get("understood") or {}
+            for text in extra[state.get("extra_merged", 0):]:
+                u, _ = AU.understand(text, u, agent.llm_json)
+            upd.update({**_apply_understood(state, u), "extra_merged": len(extra)})
+        return upd
+    return agent_research
+
+
+def make_plan_node(agent: Agent):
+    def plan_queries(state: SellerState):
+        start = time.monotonic()
+        qs, domains, usage = AP.plan(state.get("understood") or {}, state.get("research_runs", 1),
+                                     state.get("query_history"), agent.llm_json)
+        return {"queries": qs, "query_domains": domains,
+                "query_history": list(state.get("query_history") or []) + [qs],
+                "timings_ms": _timed(state, "plan_queries", start)}
+    return plan_queries
+
+
+def make_web_node(agent: Agent):
+    def web_research(state: SellerState):
+        start = time.monotonic()
+        try:
+            res = agent.fetch(state.get("queries") or [], state.get("query_domains"))
+            pages, missing, usage = res.pages, res.missing, res.usage
+        except Exception as exc:   # never crash the turn
+            pages, missing, usage = [], ["web search failed, please retry"], {"errors": [type(exc).__name__]}
+        return {"pages": pages, "web_missing": missing, "web_usage": usage,
+                "timings_ms": _timed(state, "web_research", start)}
+    return web_research
+
+
+def make_extract_node(agent: Agent):
+    def extract_prices(state: SellerState):
+        start = time.monotonic()
+        used, new, usage = AE.extract_prices(state.get("pages") or [], state.get("understood") or {}, agent.llm_json)
+        return {"web_prices": used, "new_prices": new, "pages": [],
+                "web_usage": {**(state.get("web_usage") or {}), "extract": usage},
+                "timings_ms": _timed(state, "extract_prices", start)}
+    return extract_prices
+
+
+def make_combine_node(agent: Agent):
+    def combine(state: SellerState):
+        start = time.monotonic()
+        u = state.get("understood") or {}
+        try:
+            raw = agent.comparables(" ".join(filter(None, [u.get("brand"), AU.title_of(u)])))
+        except Exception:
+            raw = []
+        est = AX.combine(state.get("web_prices") or [], state.get("new_prices") or [], AX.listing_points(raw, u), u,
+                         state.get("web_missing"))
+        timings = _timed(state, "combine", start)
+        timings["total"] = sum(v for k, v in timings.items() if k != "total")
+        wu = state.get("web_usage") or {}
+        est["usage"] = {"timings_ms": timings, "tavily_credits": wu.get("tavily_credits", 0),
+                        "queries": state.get("queries"), "web_skipped": None, "attempt": state.get("research_runs", 1),
+                        "web": {k: v for k, v in wu.items() if k not in ("timings_ms", "queries")}}
+        prev = state.get("last_research")
+        base = {"last_research": est, "decision": "researched", "timings_ms": timings, "web_prices": [],
+                "new_prices": []}
+        if prev and _fingerprint(prev) == _fingerprint(est):
+            return {**base, "notice": NOTHING_NEW_MSG}
+        return {**base, "research_attempts": state.get("research_attempts", 0) + 1, "notice": ""}
+    return combine
+
+
+def agent_proposal(est: dict, options: list[str], left: int) -> dict:
+    if est.get("suggested") is None:
+        text = "I couldn't price it reliably yet: " + "; ".join(est.get("missing") or ["no prices found"]) + "."
+        if left > 0:
+            text += " You can retry (I'll search differently) or set your own price."
+        opts = [o for o in options if o != "approve"]
+    else:
+        lines = [f"**Suggested price: {T.format_inr(est['suggested'])}**",
+                 f"Range: {T.format_inr(est['low'])} – {T.format_inr(est['high'])} (confidence: {est['confidence']})"]
+        lines += [f"- {r}" for r in est.get("reasons", [])]
+        if est.get("missing"):
+            lines.append("Note: " + "; ".join(est["missing"]) + ".")
+        text, opts = "\n".join(lines), options
+    ui = {"type": "price_proposal", "low": est.get("low"), "suggested": est.get("suggested"), "high": est.get("high"),
+          "currency": "INR", "confidence": est.get("confidence"), "reasons": est.get("reasons", []),
+          "sources": est.get("sources", []), "missing": est.get("missing", []), "options": opts, "attempts_left": left}
+    return {"text": text, "ui": ui, "usage": {"research": est.get("usage", {}), "llm": "none"}}
+
+
+def route_understand(state) -> str:
+    if state.get("agent_failed"):
+        return "collect_details"
+    if not state.get("free_text"):
+        return "understand"
+    if state.get("clarify_turns", 0) < 1 and AC.missing_critical(state.get("understood") or {}, state.get("clarify_asked")):
+        return "clarify"
+    return "agent_research"
+
+
+def route_clarify(state) -> str:
+    if state.get("clarify_turns", 0) >= 1 or not AC.missing_critical(state.get("understood") or {}, state.get("clarify_asked")):
+        return "agent_research"
+    return "clarify"
+
+
+def route_agent_research(state) -> str:
+    d = state.get("decision")
+    return "plan_queries" if d == "reserved" else "collect_details" if d == "give_up" else "agent_research"
+
+
 # --------------------------------------------------------------------------- edges
-def route_choose(state) -> str:
+def route_choose(state, agent=False) -> str:
+    if agent and state.get("path") == "help":
+        return "understand"
     return "collect_details" if state.get("path") else "choose_path"
 
 
@@ -397,10 +676,12 @@ def route_research(state) -> str:
     return "research"
 
 
-def route_decide(state) -> str:
+def route_decide(state, agent=False) -> str:
     d = state.get("decision")
     if d in ("approve", "reject_self", "give_up"):
         return "collect_details"
+    if d == "retry" and agent and state.get("understood") is not None:
+        return "agent_research"
     if d == "retry":
         return "collect_details" if state.get("pending_field") == "details" else "research"
     return "decide"
@@ -422,8 +703,11 @@ def route_preview(state) -> str:
 
 
 def build_graph(checkpointer=None, *, research_fn: Callable | None = None, llm: Callable | None = None,
-                writer: Callable | None = None):
+                writer: Callable | None = None, agent: Agent | None = None):
+    """agent=None keeps the field-by-field help path (tests, fallback); with an Agent the help path is the
+    web-research agent (ADR 0003 §8)."""
     g = StateGraph(SellerState)
+    on = agent is not None
     g.add_node("choose_path", choose_path)
     g.add_node("collect_details", collect_details)
     g.add_node("research", make_research_node(research_fn or (lambda d, attempt=1: research_mod.research(d, attempt=attempt))))
@@ -434,15 +718,34 @@ def build_graph(checkpointer=None, *, research_fn: Callable | None = None, llm: 
     g.add_node("preview", preview)
     g.add_node("publish", publish)
     g.add_edge(START, "choose_path")
-    g.add_conditional_edges("choose_path", route_choose, ["choose_path", "collect_details"])
+    g.add_conditional_edges("choose_path", lambda s: route_choose(s, on),
+                            ["choose_path", "collect_details"] + (["understand"] if on else []))
     g.add_conditional_edges("collect_details", route_collect, ["collect_details", "research", "ad_builder"])
     g.add_conditional_edges("research", route_research, ["research", "propose", "collect_details"])
     g.add_edge("propose", "decide")
-    g.add_conditional_edges("decide", route_decide, ["decide", "collect_details", "research"])
+    g.add_conditional_edges("decide", lambda s: route_decide(s, on),
+                            ["decide", "collect_details", "research"] + (["agent_research"] if on else []))
     g.add_conditional_edges("ad_builder", route_ad, ["write_ad", "collect_details"])
     g.add_edge("write_ad", "preview")
     g.add_conditional_edges("preview", route_preview, ["preview", "publish", "collect_details", "ad_builder", "write_ad"])
     g.add_edge("publish", END)
+    if on:
+        g.add_node("understand", make_understand_node(agent))
+        g.add_node("clarify", make_clarify_node(agent))
+        g.add_node("agent_research", make_agent_research_node(agent))
+        g.add_node("plan_queries", make_plan_node(agent))
+        g.add_node("web_research", make_web_node(agent))
+        g.add_node("extract_prices", make_extract_node(agent))
+        g.add_node("combine", make_combine_node(agent))
+        g.add_conditional_edges("understand", route_understand,
+                                ["understand", "clarify", "agent_research", "collect_details"])
+        g.add_conditional_edges("clarify", route_clarify, ["clarify", "agent_research"])
+        g.add_conditional_edges("agent_research", route_agent_research,
+                                ["agent_research", "plan_queries", "collect_details"])
+        g.add_edge("plan_queries", "web_research")
+        g.add_edge("web_research", "extract_prices")
+        g.add_edge("extract_prices", "combine")
+        g.add_edge("combine", "propose")
     return g.compile(checkpointer=checkpointer)
 
 
@@ -474,7 +777,9 @@ def snapshot_response(snap) -> dict:
         if task.interrupts:
             payload = task.interrupts[0].value
             break
-    state = {k: v for k, v in values.items() if k not in ("proposal", "notice")}
+    # free_text/pages/raw prices stay in the checkpoint only (privacy + agent_state size)
+    state = {k: v for k, v in values.items() if k not in ("proposal", "notice", "free_text", "pages", "web_prices",
+                                                          "new_prices")}
     if state.get("fields") is not None:  # Django #146 reads the ad text from state.fields
         ai = values.get("ai_text") or {}
         state["fields"] = {**state["fields"], "ai_title": ai.get("title"), "ai_description": ai.get("description"),
@@ -490,8 +795,12 @@ def snapshot_response(snap) -> dict:
            "usage": dict(payload.get("usage", {}))}
     if payload.get("event"):
         out["event"] = payload["event"]
-    if out["ui"].get("type") == "proposal":
+    if not isinstance(out["ui"], dict):
+        out["ui"] = {}
+    if out["ui"].get("type") in ("proposal", "price_proposal"):
         out["proposal"] = {k: v for k, v in out["ui"].items() if k != "type"}
+    if values.get("understood") is not None:   # ADR §8.7: top-level for the "Here's what I understood" card
+        out["understood"] = values["understood"]
     if out["ui"].get("type") == "preview":
         out["card"] = out["ui"]["card"]
         out["usage"]["write_ad"] = {"status": values.get("ad_status", "none"), **(values.get("ad_usage") or {})}
