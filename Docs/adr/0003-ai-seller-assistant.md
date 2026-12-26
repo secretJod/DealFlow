@@ -263,3 +263,11 @@ Architect: this design, review of every PR. Backend: `ai_service/seller/web.py` 
 ### 8.6 Tests (required before merge)
 
 10 free-text extraction cases (bike, phone, laptop, sofa; Hinglish/typos) with a recorded Groq fixture; mocked Tavily → price extraction + outlier removal + new-price exclusion; retry changes queries; budget exhausted path; clarify never re-asks a provided field; timings present in usage.
+
+### 8.7 Step response contract for the new nodes (Frontend ↔ ai ↔ Django)
+
+* `ui` is **always an object** `{type, …}` (never a bare string).
+* `understood` is a **top-level** key of every step response once the understand node has run (`snapshot_response` copies `values.understood`); it is also inside `state.understood`. The UI reads the top-level key only.
+* `node` values: `understand` (free-text box; event `{type:"answer", text}`), `clarify` (`ui:{type:"clarify", fields:[…], choices:{field:[…]}}`; event `{type:"answer", text}` or `{type:"skip"}`), then `decide`.
+* Proposal: `ui:{type:"price_proposal", low, suggested, high, currency:"INR", confidence, reasons[], sources[{url,title,price,kind}], missing[], options[], attempts_left}`. `snapshot_response` mirrors it (minus `type`) to top-level `proposal`, as today for `type:"proposal"`. The UI reads `step.proposal`.
+* `edit_understood` is accepted at `clarify` and `decide`; at `decide` it triggers a fresh research run only when a CRITICAL field changes (does not spend an attempt until the new estimate differs).
