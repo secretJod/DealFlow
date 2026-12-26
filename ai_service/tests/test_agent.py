@@ -282,3 +282,8 @@ def test_approve_carries_understood_into_ad_facts():
     from seller import ad_writer
     facts = ad_writer.ad_facts(f)
     assert facts["km"] == 18000 and facts["model"] == "Shine"
+
+
+def test_llm_empty_result_falls_back_to_regex():
+    used, _, usage = AE.extract_prices(PAGES[:1], SHINE, lambda t, p: ({"prices": []}, {}))
+    assert [p["price"] for p in used] == [62000] and usage == {**usage, "llm_pages": 0, "fallback_pages": 1}

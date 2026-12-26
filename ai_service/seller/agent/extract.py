@@ -88,22 +88,25 @@ def remove_outliers(points: list[dict]) -> list[dict]:
 def extract_prices(pages: list[dict], u: dict, llm_json: Callable | None = None,
                    max_workers: int = 6) -> tuple[list[dict], list[dict], dict]:
     """Return (used prices without outliers, new prices, usage)."""
-    usage = {"llm_pages": 0, "fallback_pages": 0, "dropped_unverified": 0}
+    usage = {"llm_pages": 0, "fallback_pages": 0}
 
     def one(page):
+        """Return (prices, source). Regex fallback when the LLM raises OR finds nothing on the page."""
         if llm_json is not None:
             try:
                 got = _llm_prices(page, u, llm_json)
-                usage["llm_pages"] += 1
-                return got
+                if got:
+                    return got, "llm"
             except Exception:
                 pass
-        usage["fallback_pages"] += 1
-        return regex_prices(page, u)
+        return regex_prices(page, u), "fallback"
 
     pages = [p for p in pages if p.get("content")]
     with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(pages) or 1))) as pool:
-        found = [x for batch in pool.map(one, pages) for x in batch]
+        results = list(pool.map(one, pages))
+    usage["llm_pages"] = sum(1 for _, src in results if src == "llm")      # counted after the pool (no races)
+    usage["fallback_pages"] = sum(1 for _, src in results if src == "fallback")
+    found = [x for batch, _ in results for x in batch]
     lo, hi = R.MIN_PRICE, R.MAX_PRICE
     found = [p for p in found if lo <= p["price"] <= hi]
     used = [p for p in found if p["kind"] == "used"]
