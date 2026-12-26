@@ -88,8 +88,12 @@ def test_failed_query_degrades_not_crashes():
 
 
 def test_no_client_or_no_results_explain_missing():
-    assert W.fetch_pages(["q"], client=None, budget=Budget(), cache=W.TTLCache()).missing == [W.NO_PROVIDER] \
-        or W.client_from_env({}) is None
+    W._client_singleton = None
+    out = W.fetch_pages(["q"], client=None, budget=Budget(), cache=W.TTLCache())
+    if W.client_from_env() is None:
+        assert out.pages == [] and out.missing == [W.NO_PROVIDER]
+    assert W.client_from_env({}) is None
+    W._client_singleton = None
     out = W.fetch_pages(["q"], client=FakeClient(), budget=Budget(), cache=W.TTLCache())
     assert out.pages == [] and out.missing
 

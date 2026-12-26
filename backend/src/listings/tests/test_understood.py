@@ -26,20 +26,21 @@ class UnderstoodTests(DraftBase):
         self.assertNotIn("confidence", u)                 # unknown/nested keys dropped, valid ones kept
         self.assertNotIn("98765", u["notes"])             # phone numbers scrubbed
 
-    def test_seller_can_edit_understood_with_validation(self):
+    def test_understood_is_read_only_for_the_seller(self):
         d = self.new_draft()
-        r = self.client.patch(f"/api/listings/drafts/{d}/", {"understood": {"model": "Unicorn", "km": 20000}},
-                              format="json")
+        Listing.objects.filter(pk=d).update(understood={"model": "Shine"})
+        r = self.client.patch(f"/api/listings/drafts/{d}/", {"understood": {"model": "Unicorn"}}, format="json")
         self.assertEqual(r.status_code, 200, r.data)
-        self.assertEqual(r.data["understood"], {"model": "Unicorn", "km": 20000})
-        for bad in ({"price": 5}, {"km": -1}, {"model": True}, {"defects": [1]}, "Shine"):
-            r = self.client.patch(f"/api/listings/drafts/{d}/", {"understood": bad}, format="json")
-            self.assertEqual(r.status_code, 400, bad)
+        self.assertEqual(r.data["understood"], {"model": "Shine"})
 
-    def test_long_text_capped(self):
-        d = self.new_draft()
-        r = self.client.patch(f"/api/listings/drafts/{d}/", {"understood": {"notes": "x" * 500}}, format="json")
-        self.assertEqual(len(r.data["understood"]["notes"]), 120)
+    def test_clean_understood_validation(self):
+        from rest_framework import serializers
+        from src.listings.drafts import clean_understood
+        self.assertEqual(clean_understood({"model": "Unicorn", "km": 20000}), {"model": "Unicorn", "km": 20000})
+        self.assertEqual(len(clean_understood({"notes": "x" * 500})["notes"]), 120)
+        for bad in ({"price": 5}, {"km": -1}, {"model": True}, {"defects": [1]}, "Shine"):
+            with self.assertRaises(serializers.ValidationError):
+                clean_understood(bad)
 
 
 @mock.patch.dict(os.environ, {"INTERNAL_API_TOKEN": "tok", "SEARCH_MONTHLY_LIMIT": "20"})

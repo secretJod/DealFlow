@@ -5,7 +5,7 @@
 * search_depth="advanced", include_raw_content=True, max_results=5; queries run in parallel (8 s each).
 * Results without raw content: Tavily /extract on the top 3 URLs (the crawl step).
 * Cache: sha256(query + domains + depth), TTL 24 h (SEARCH_CACHE_TTL_HOURS). Cache hits cost nothing.
-* Budget: credits are reserved against the Django counter (TAVILY_MAX_MONTHLY) before any paid call;
+* Budget: credits are reserved against the Django counter (SEARCH_MONTHLY_LIMIT) before any paid call;
   when exhausted -> pages=[] and missing=["web budget exhausted"]. The help path never skips the web
   for any other reason.
 * Privacy: callers pass only query strings built from item details; free text / contact never reach here.

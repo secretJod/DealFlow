@@ -53,7 +53,9 @@ class DraftSerializer(SellerFieldsMixin, serializers.ModelSerializer):
                   "understood")
         # ai_* and text_source are written by the AI step proxy only: the preview buttons are
         # graph events (use_ai_text / keep_original / edit / rewrite), one write path.
-        read_only_fields = ("research_attempts", "created_at", "original_title", "original_description")
+        # understood: the graph owns it; seller corrections go through the edit_understood step event
+        # (a PATCH would be overwritten by the next _save_state). Architect review of #174.
+        read_only_fields = ("research_attempts", "created_at", "original_title", "original_description", "understood")
 
     def __init__(self, *args, ai_writer=False, **kwargs):
         super().__init__(*args, **kwargs)
@@ -72,9 +74,6 @@ class DraftSerializer(SellerFieldsMixin, serializers.ModelSerializer):
     def validate_image(self, value):
         return validate_listing_image(value)
 
-    def validate_understood(self, value):
-        return clean_understood(value)
-
     def get_missing_for_publish(self, obj):
         return missing_for_publish(obj)
 
@@ -82,6 +81,8 @@ class DraftSerializer(SellerFieldsMixin, serializers.ModelSerializer):
 UNDERSTOOD_KEYS = ("category", "brand", "model", "variant", "year", "age_months", "km", "usage",
                    "condition", "defects", "city", "accessories", "storage", "notes")
 UNDERSTOOD_MAX = 120
+# `confidence` ({field: 0-1}) is dropped on purpose: it's graph-internal (decides what clarify asks)
+# and stays in agent_state; the draft column holds only seller-facing details.
 
 
 def clean_understood(value):
