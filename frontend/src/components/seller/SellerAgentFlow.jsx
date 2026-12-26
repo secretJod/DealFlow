@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  conditionLabel, loadSellerResume, normalizePhone, publishDraft, saveDraftContact, saveDraftPhoto,
+  conditionLabel, toConditionValue, loadSellerResume, normalizePhone, publishDraft, saveDraftContact, saveDraftPhoto,
   saveSellerResume, sellerStep,
 } from "../../api/seller";
 import { mediaUrl } from "../../api/client";
@@ -31,7 +31,88 @@ const sourceHref = (s) => {
   const m = src.match(/^listing:(\d+)$/);
   return m ? `/listings/${m[1]}` : src;
 };
-const KIND = { listing: "DealFlow", web_used: "Web · used", web_new: "Web · new" };
+const KIND = { listing: "DealFlow", web: "Web", web_used: "Web · used", web_new: "Web · new (reference)" };
+const hostOf = (href) => { try { return /^https?:/.test(href) ? new URL(href).hostname.replace(/^www\./, "") : ""; } catch { return ""; } };
+
+const RESEARCH_NODES = new Set(["plan_queries", "web_research", "extract_prices", "combine", "propose", "clarify"]);
+function busyLabel(node, step) {
+  if (node === "understand" && !step?.understood) return "Understanding your item…";
+  if (RESEARCH_NODES.has(node) || step?.state?.pending_field === "age_months") return "Searching the web and reading listings… (up to ~15 s)";
+  return "Thinking…";
+}
+
+/** Fields of the understand node, in display order. */
+const DETAIL_FIELDS = [
+  ["category", "Category"], ["brand", "Brand"], ["model", "Model"], ["variant", "Variant"], ["year", "Year"],
+  ["age_months", "Age"], ["km", "Km driven"], ["usage", "Usage"], ["condition", "Condition"], ["defects", "Defects"], ["city", "City"], ["accessories", "Accessories"],
+];
+const showDetail = (k, v) => {
+  if (v == null || v === "" || (Array.isArray(v) && !v.length)) return "";
+  if (Array.isArray(v)) return v.join(", ");
+  if (k === "condition") return conditionLabel(v) || String(v);
+  if (k === "km" && !Number.isNaN(Number(v))) return `${Number(v).toLocaleString("en-IN")} km`;
+  if (k === "age_months" && !Number.isNaN(Number(v))) { const m = Number(v); return m >= 12 && m % 12 === 0 ? `${m / 12} year${m > 12 ? "s" : ""}` : `${m} months`; }
+  return String(v);
+};
+
+const LISTS = new Set(["defects", "accessories"]);
+const NUMS = new Set(["year", "age_months", "km"]);
+const rawDetail = (k, v) => (v == null ? "" : Array.isArray(v) ? v.join(", ") : String(v));
+const emptyToNull = (v) => (v == null || v === "" || (Array.isArray(v) && !v.length) ? null : v);
+const parseDetail = (k, v) => {
+  if (!v) return null;
+  if (LISTS.has(k)) return v.split(",").map((x) => x.trim()).filter(Boolean);
+  if (NUMS.has(k)) { const n = Number(v.replace(/[^\d.]/g, "")); return Number.isFinite(n) && v.trim() ? n : null; }
+  if (k === "condition") return toConditionValue(v) || v;
+  return v;
+};
+
+/** "Here's what I understood" (ADR 0003 §8.3): shown next to the clarify question / research. Edits → edit_understood. */
+function Understood({ details, onSave }) {
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState(() => Object.fromEntries(DETAIL_FIELDS.map(([k]) => [k, k === "condition" ? conditionLabel(details[k]) || rawDetail(k, details[k]) : rawDetail(k, details[k])])));
+  const rows = DETAIL_FIELDS.filter(([k]) => showDetail(k, details[k]));
+  const save = () => {
+    const changed = {};
+    for (const [k] of DETAIL_FIELDS) {
+      const v = parseDetail(k, form[k].trim());
+      if (JSON.stringify(emptyToNull(v)) !== JSON.stringify(emptyToNull(details[k]))) changed[k] = v;
+    }
+    if (!Object.keys(changed).length) return setEditing(false);
+    onSave(changed);
+  };
+  return (
+    <div className="rounded-2xl border border-border bg-surface p-4 text-sm shadow-card" aria-label="Here's what I understood">
+      <p className="mb-2 flex items-center gap-1 font-semibold text-fg"><Icon name="sparkles" size={14} /> Here's what I understood</p>
+      {!editing ? (
+        <>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+            {rows.map(([k, label]) => (
+              <div key={k} className="contents"><dt className="text-muted">{label}</dt><dd className="text-fg">{showDetail(k, details[k])}</dd></div>
+            ))}
+          </dl>
+          {!rows.length && <p className="text-muted">Nothing yet. Tap Edit to add details.</p>}
+          <div className="mt-3"><Button size="sm" variant="secondary" onClick={() => setEditing(true)}>Edit details</Button></div>
+        </>
+      ) : (
+        <form onSubmit={(e) => { e.preventDefault(); save(); }} className="space-y-2">
+          <div className="grid grid-cols-2 gap-2">
+            {DETAIL_FIELDS.map(([k, label]) => (
+              <label key={k} className="text-xs text-muted">{label}
+                <input value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} aria-label={label}
+                  className="mt-0.5 h-9 w-full rounded-lg border border-border bg-surface px-2 text-sm text-fg" />
+              </label>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <Button type="submit" size="sm">Save</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
 
 function SellerAgentFlow({ mode, onExit }) {
   const toast = useToast();
@@ -95,8 +176,13 @@ function SellerAgentFlow({ mode, onExit }) {
     })();
   }, [mode, send]);
 
-  const ui = step?.ui || {};
   const node = step?.node;
+  // ADR 0003 §8: ui may be a bare string ("understood_card", "price_proposal") or an object.
+  const rawUi = step?.ui;
+  const ui = typeof rawUi === "string" ? { type: rawUi, ...(step?.proposal || {}) } : rawUi || {};
+  const understood = step?.understood || ui.understood || step?.state?.understood || null;
+  const isProposal = ui.type === "proposal" || ui.type === "price_proposal";
+  const freeText = ui.type === "free_text" || (ui.type === "text" && node === "understand" && !understood);
 
   // ── Actions ────────────────────────────────────────────────────────────
   const answer = (text, echo = text) => text.trim() && send({ type: "answer", text: text.trim() }, { echo });
@@ -177,10 +263,14 @@ function SellerAgentFlow({ mode, onExit }) {
         ))}
         {busy && (
           <div className="flex items-center gap-2 text-sm text-muted" role="status">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-brand-500" /> {node === "collect_details" && step?.state?.pending_field === "age_months" ? "Researching market prices… (up to ~10 s)" : "Thinking…"}
+            <span className="h-2 w-2 animate-pulse rounded-full bg-brand-500" /> {busyLabel(node, step)}
           </div>
         )}
-        {!busy && !published && ui.type === "proposal" && <Proposal ui={ui} onChoice={onChoice} />}
+        {!busy && !published && understood && !["preview", "published"].includes(ui.type) && (
+          <Understood key={JSON.stringify(understood)} details={understood}
+            onSave={(fields) => send({ type: "edit_understood", fields }, { echo: "✏️ Corrected the details" })} />
+        )}
+        {!busy && !published && isProposal && <Proposal ui={ui} onChoice={onChoice} />}
         {!busy && !published && ui.type === "preview" && step?.card && (
           <Preview card={step.card} options={ui.options || []} image={step.draft?.image} onEvent={(ev, echo) => send(ev, { echo })} onPublish={publish} />
         )}
@@ -201,7 +291,7 @@ function SellerAgentFlow({ mode, onExit }) {
               {error.retry && <Button size="sm" variant="secondary" onClick={error.retry}>Try again</Button>}
             </p>
           )}
-          {!busy && <StepInput ui={ui} node={node} input={input} setInput={setInput} onChoice={onChoice} onAnswer={answer} onPhoto={onPhoto} onContact={onContact} field={step?.state?.pending_field} />}
+          {!busy && <StepInput ui={freeText ? { ...ui, type: "free_text" } : ui} node={node} input={input} setInput={setInput} onChoice={onChoice} onAnswer={answer} onPhoto={onPhoto} onContact={onContact} field={step?.state?.pending_field} />}
         </div>
       )}
     </div>
@@ -231,7 +321,28 @@ function StepInput({ ui, node, input, setInput, onChoice, onAnswer, onPhoto, onC
             </Button>
           ))}
         </div>
+        {(ui.allow_text || node === "clarify") && (
+          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); onAnswer(input); }}>
+            <input value={input} onChange={(e) => setInput(e.target.value)} aria-label="Your answer" placeholder={ui.placeholder || "Or type it…"}
+              className="h-10 flex-1 rounded-lg border border-border bg-surface px-3 text-sm" />
+            <Button type="submit" size="sm" disabled={!input.trim()}>Send</Button>
+          </form>
+        )}
       </div>
+    );
+  }
+  if (ui.type === "free_text") {
+    return (
+      <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); onAnswer(input); }}>
+        <textarea autoFocus rows={3} value={input} onChange={(e) => setInput(e.target.value)} aria-label="Describe your item"
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); onAnswer(input); } }}
+          placeholder={ui.placeholder || "Describe it in your own words, e.g. \"my bike honda 2 years old some scratch mumbai\""}
+          className="w-full resize-none rounded-lg border border-border bg-surface px-3 py-2 text-sm" />
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-muted">Brand, model, age, km/usage, condition, city: whatever you know.</span>
+          <Button type="submit" size="sm" disabled={!input.trim()}>Send</Button>
+        </div>
+      </form>
     );
   }
   if (ui.type === "upload_photos") {
@@ -297,18 +408,37 @@ function Proposal({ ui, onChoice }) {
         <p className="text-xs text-muted">Suggested price</p>
         <p className="text-3xl font-extrabold text-fg">{formatPrice(ui.suggested)}</p>
         <p className="mt-1 text-sm text-muted">Fair range: <strong className="text-fg">{formatPrice(ui.low)} – {formatPrice(ui.high)}</strong></p>
+        {ui.reasons?.length > 0 && (
+          <>
+            <h4 className="mt-4 text-sm font-semibold text-fg">Why this price</h4>
+            <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-fg">
+              {ui.reasons.slice(0, 5).map((r, i) => <li key={i}><Rich text={r} /></li>)}
+            </ul>
+          </>
+        )}
+        {ui.missing?.length > 0 && (
+          <p className="mt-3 rounded-lg bg-surface-2 p-2 text-xs text-muted" role="note">
+            <strong className="text-fg">Data was thin:</strong> {ui.missing.join("; ")}
+          </p>
+        )}
         {ui.sources?.length > 0 && (
           <>
             <h4 className="mt-4 text-sm font-semibold text-fg">Sources</h4>
             <ul className="mt-1 space-y-1 text-sm">
-              {ui.sources.slice(0, 6).map((s, i) => {
+              {ui.sources.slice(0, 8).map((s, i) => {
                 const href = sourceHref(s);
+                const label = s.title || hostOf(href) || "Source";
+                const meta = [s.year, s.km != null && `${Number(s.km).toLocaleString("en-IN")} km`, s.condition].filter(Boolean).join(" · ");
                 return (
-                  <li key={i} className="flex items-center gap-2">
-                    <Badge>{KIND[s.kind] || s.kind}</Badge>
-                    {href.startsWith("/") ? <Link to={href} className="truncate text-brand-600 hover:underline">{s.title}</Link>
-                      : <a href={href} target="_blank" rel="noopener noreferrer" className="truncate text-brand-600 hover:underline">{s.title}</a>}
-                    {s.price != null && <span className="ml-auto shrink-0 text-muted">{formatPrice(s.price)}</span>}
+                  <li key={i} className="flex items-start gap-2" data-source-kind={s.kind}>
+                    <Badge>{KIND[s.kind] || s.kind || "Web"}</Badge>
+                    <span className="min-w-0 flex-1">
+                      {href.startsWith("/") ? <Link to={href} className="block truncate text-brand-600 hover:underline">{label}</Link>
+                        : /^https?:/.test(href) ? <a href={href} target="_blank" rel="noopener noreferrer" className="block truncate text-brand-600 hover:underline">{label}</a>
+                          : <span className="block truncate">{label}</span>}
+                      <span className="block truncate text-xs text-muted">{[hostOf(href), meta].filter(Boolean).join(" · ")}</span>
+                    </span>
+                    {s.price != null && <span className="shrink-0 text-muted">{formatPrice(s.price)}</span>}
                   </li>
                 );
               })}
