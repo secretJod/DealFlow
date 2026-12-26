@@ -90,3 +90,46 @@ FRONTEND: remove the Login and Register pages, routes and links; add the @react-
 QA: test cases for sign-in, session restore after reload, silent refresh after 15 min, logout, the old /api/token/ and /api/register/ returning 404, and no token in localStorage.
 DEVOPS: add GOOGLE_CLIENT_ID (backend) and VITE_GOOGLE_CLIENT_ID (frontend build arg) to env.production.example, compose and deploy.yml (#139); the cookie must work behind workers.dev → cloudflared (Secure, the correct Host / X-Forwarded-Proto).
 DOCS-PERF: update Docs/auth (replace GOOGLE_AUTH_GUIDE with the final flow and a sequence diagram), the API docs, the Postman collection (google, refresh, logout; remove register/token), README setup, and the client's Google Cloud setup steps.
+
+### 2026-12-24 — Client decision: Google Sign-In replaces password auth
+POST /api/auth/google/ (verify the ID token, find or create by email, {access,user} + httpOnly refresh cookie at /api/auth/), /api/auth/refresh/ (rotation + blacklist), /api/auth/logout/. Access 15m, refresh 7d. Remove /api/register/ and /api/token/ (admin stays). Throttles; credentialed CORS only for PUBLIC_ORIGIN + localhost:5173. Mocked-Google tests.
+
+### 2026-12-24: merge train release/1.0
+Orchestrator → Architect (lead), with Backend and Frontend helping. MERGE TRAIN: ~45 open PRs were each branched from an old main and now conflict with each other (settings.py, urls.py, views.py, migrations, ai_service pyproject/uv.lock/requirements, ci.yml, App.jsx). Build ONE integration branch release/1.0 from origin/main and open it as a single PR "release 1.0: integration of the approved stack" listing every PR it includes.
+Order: CI (#48, #51, #55) → security (#70, #91, #93, #94, #95, #96) → health (#90, #92) → data and search (#61, #64, #142, #65, #68, #69, #109) → AI (#75, #72, #62, #143) → seller (#127, #132, #146, #126, #133) → Google auth (#152, #155) → frontend (#136 already contains #99/#101/#103/#125/#129/#131; then #157) → deploy (#139) → docs (#88, #122, #123, #154, #140).
+Rules: (1) Resolve conflicts by KEEPING both sides' intent: #91 owner checks + #94 throttles + #155 Google endpoints; password /api/token/ and /api/register/ end up REMOVED (client decision), the Django admin keeps password. (2) One clean migration graph (no merge-migration chains if avoidable; otherwise a single merge migration) and a fresh test DB migrate from zero must pass. (3) ai_service deps: the union, with NO torch/sentence-transformers (fastembed/ONNX, client RAM requirement), langgraph + langgraph-checkpoint-postgres kept (client decision); regenerate uv.lock and requirements.txt from it. (4) ALL tests green: Django, ai_service (including the 4 intent-router tests that fail on a naive merge), frontend lint + build. (5) Don't change any client decision (LangGraph, Tavily, Google Sign-In, production builds). When it's done, comment on each included PR "superseded by release/1.0 #<n>". Post the test counts and docker image sizes in the PR. QA then tests release/1.0 as the release candidate.
+
+### 2026-12-24 — Local Google Sign-In check with the client's GOOGLE_CLIENT_ID
+Use the client's GOOGLE_CLIENT_ID / VITE_GOOGLE_CLIENT_ID from the .env files for a local end-to-end check; never print or commit them.
+
+### 2026-12-24 — Merge train release/1.0 (Architect leads; Backend and Frontend help)
+One integration branch release/1.0 from origin/main, a single PR listing every included PR, in the order CI → security → health → data/search → AI → seller → Google auth → frontend → deploy → docs. Keep both sides' intent; password /api/token/ and /api/register/ removed (admin keeps its password); one clean migration graph, migrate from zero passes; ai_service deps are the union with no torch, keeping langgraph + checkpoint-postgres, relocked; all tests green (Django, ai_service incl. the 4 router tests, frontend lint + build); no client decision changed; comment "superseded by release/1.0 #n" on each; post test counts and docker image sizes.
+
+### 2026-12-24 — Live-demo bugs for #126/#133 (orchestrator)
+Loose comparables; Tavily skipped on loose matches; a retry repeats and spends an attempt; the help path skips age/variant. Fix with tests in release/1.0. (The graph side is the Architect's; the Django side here: sync_research_attempts, age/variant storage.)
+
+### 2026-12-25: client-found bugs
+Orchestrator → Frontend (Backend and QA: FYI). CLIENT-FOUND BUGS while testing the preview, fix them in release/1.0: (1) USE_MOCK defaults to ON (seller.js: VITE_SELLER_MOCK !== "false"), so without the env var the whole seller UI runs a fake browser-only flow, bypasses LangGraph /api/seller/step and the drafts, and publishes via the old POST /api/listings/. Make the real backend the default; mock only when VITE_SELLER_MOCK=true, and never in a production build. (2) Condition values: the UI sends display labels "New", "Like new", "Good", "Fair", "For parts"; the backend accepts only new, like_new, good, fair, poor, so publishing fails with "not a valid choice". Use value/label pairs {value: "like_new", label: "Like new"} and map "For parts" to poor (or agree a new choice with Backend), everywhere (chips, CONDITION_FACTOR, preview badge). Backend: return a clear field error, and accept case-insensitive labels as a fallback. QA: add a test that publishing with each condition chip works end to end against the real backend.
+
+### 2026-12-25 — Client-found bugs in the preview (FYI from the orchestrator)
+(1) The seller mock was on by default (Frontend). (2) Condition labels vs choices. Backend: a clear field error plus a case-insensitive label fallback.
+
+### 2026-12-25
+API scenario run, bugs A–F: fix the backend parts (A: drafts as comparables, C: contact loop).
+
+### 2026-12-25 (b)
+Tavily root cause: count only exact published matches, always use the web on a retry, show web sources, log web_skipped.
+
+### 2026-12-27: web-research agent (client requirement)
+CLIENT REQUIREMENT (2026-12-27): redesign "Help me sell" research. It must be a REAL web-research agent, not a questionnaire. Example: the seller types ONE free-text message, "my bike honda 2 years old some scratch mumbai". Expected: the agent understands it → (asks ONLY what's critical and missing, e.g. "Which Honda model: Shine, Unicorn, Activa, SP 125? And roughly how many km?") → runs advanced web searches → reads (crawls) the result pages → returns a price suggestion with the reasons and source links.
+Build it as LangGraph nodes inside the existing seller graph (LangGraph, Tavily and Groq are client decisions, keep them):
+1. understand (LLM, structured output / JSON schema): extract category, brand, model, variant, year/age, km or usage, condition + defects ("some scratch" → good, cosmetic scratches), city, accessories, from free text in ANY phrasing (Hinglish, typos). Store it in the state and show the seller "Here's what I understood" (editable).
+2. clarify (interrupt): ask at most 1-2 questions, and only for fields that change the price a lot (model for vehicles/phones; km for vehicles; storage for phones). Never ask what was already said.
+3. plan_queries (LLM): 2-4 specific queries, e.g. "Honda Shine 2023 used price Mumbai", "second hand Honda Shine 2 year old resale value India", plus a new-price query for depreciation; prefer Indian marketplaces/reviews (OLX, BikeDekho, CarDekho/BikeWale, Cashify, Quikr) via include_domains when it fits the category.
+4. web_research: Tavily search_depth "advanced" with include_raw_content (or Tavily /extract on the top 3-5 URLs) = the crawl step; run in parallel; cache per query (24h); keep the monthly-budget guard (TAVILY_MAX_MONTHLY) but the HELP path ALWAYS does web research (no "enough_comparables" skip).
+5. extract_prices (LLM): pull concrete prices from the page text, each with URL, title, year/km/condition if stated; drop new-vehicle on-road prices from the used set (use them only as the depreciation reference); remove outliers.
+6. combine + propose: merge the web prices with ONLY PUBLISHED exact-match DealFlow listings; adjust for age/condition/city; output a low–suggested–high range, a confidence level, 3-5 bullet reasons that mention the seller's details ("2 years old, minor scratches → about 8% below a clean example"), and clickable sources. If the data is truly thin, say exactly what's missing, don't just say "Not enough data".
+7. retry = research AGAIN with different/broader queries (never the same result); attempts capped at 3 server-side as today.
+Also: the ad writer must use the full understood details (not just the title) so the description is rich.
+Tests: 10 free-text inputs (bike, phone, laptop, sofa; Hinglish/typos) → correct extraction; mocked Tavily → price extraction + outlier removal; a retry changes the queries; budget guard. Record the latency for each node (target under 15s total) in the usage block.
+Owners: Architect (graph design + ADR 0003 update + review), Backend (Tavily advanced/extract client, caching, budget, Django draft fields for the understood details), Frontend (free-text first input box, "Here's what I understood" card, the proposal with source links), QA (Playwright: the bike example above end to end against the live Tavily key; assert web sources appear), Docs-Perf (feature doc + latency/credits measurement). Ship it in release/1.0.

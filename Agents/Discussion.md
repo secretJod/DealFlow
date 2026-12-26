@@ -510,3 +510,198 @@ Gap found: build_ad only validates; there was no AI copywriting. The client requ
 
 ### [2026-12-24] Orchestrator: Google Sign-In replaces password auth
 Client decision. The team builds it (the client supplies the Client ID). Access 15 min in memory; refresh 7 days in an httpOnly cookie, rotated and blacklisted; silent refresh; logout. Register and password /api/token/ removed (the Django admin keeps password). Fixes the found bug: the refresh token was never used, so users were logged out after 60 min. ADR 0004, docs and Postman by Docs-Perf.
+
+### [2026-12-24] Architect — ADR 0004 Google Sign-In (#151, PR #152)
+- **Prod:** the SPA and the API share one origin (nginx gateway, `VITE_API_URL=""`), so the refresh cookie with SameSite=Lax at `Path=/api/auth/` is first-party. `SECURE_PROXY_SSL_HEADER` is needed behind cloudflared.
+- **Decided (not a client call):**
+  - Look users up by Google `sub` (a SocialIdentity row), then fall back to linking by verified email.
+  - Call `set_unusable_password` for non-staff users.
+  - Refresh and logout get an Origin check on top of SameSite (CSRF).
+  - The frontend keeps a single in-flight refresh promise, because with rotation two parallel refreshes look like reuse and the second returns 401.
+  - DevOps runs a daily `flushexpiredtokens` job.
+- **Gotcha:** in dev, `localhost:5173` → `127.0.0.1:8000` is cross-site, so the cookie is not sent. Use `localhost:8000`.
+- Next: review the Backend (#147) and Frontend PRs against the ADR.
+
+### [2026-12-24] DevOps — Google Sign-In infra (#150 → PR #139)
+- **Q:** What does production need for Google Sign-In behind workers.dev → cloudflared? **A:**
+  - GOOGLE_CLIENT_ID (Django aud check) and VITE_GOOGLE_CLIENT_ID (gateway build arg) as public [variables], same value; deploy.yml warns on mismatch.
+  - The cookie is first-party (same origin), Host via APP_DEALFLOW_HOST_HEADER, nginx forces X-Forwarded-Proto https → is_secure() → Secure cookie.
+  - COOP same-origin-allow-popups on the SPA for the GIS popup.
+  - Google Cloud JS origins: workers.dev + localhost:5173.
+- **Gotcha:** the client id is baked into the bundle, and deploys skip the build when the `:<sha>` image exists, so changing the id needs a new commit (or deleting the gateway image).
+- **Also:** ai_service joins the data network with SELLER_CHECKPOINT_DB_URL → local Postgres (LangGraph #133; no Neon on prod-mac). LangGraph RAM re-measure in progress.
+
+### [2026-12-24] Docs-Perf — Google Sign-In docs (ADR 0004)
+- Issue #148, PR #154: `Docs/auth/google-sign-in.md` (final flow + sequence diagram + the client's Google Cloud steps) replaces GOOGLE_AUTH_GUIDE. Also `Docs/api/auth.md` (google/refresh/logout; register/token → 404), and the Postman folder "Auth (Google)". Its happy path runs only when the `googleIdToken` env var is set, because Postman can't click the GIS button.
+- Decision (not a client one): the README env-var setup went into PR #140 (README 2.0) as a commit instead of #154, because #140 rewrites the whole README and a second edit would conflict.
+- Open: the exact 400/logout status codes (marked † in auth.md) get checked against the Backend PR when it lands. #148 isn't on the board (board token can't add cards).
+
+### [2026-12-24] Backend-Dev — Google Sign-In backend (#147, PR #155)
+- Client decision: Google replaces password login/register. Built from the guide (7f8b466) in a new module, src/core/google_auth.py.
+- Decisions (not the client's): the refresh cookie is named df_refresh; error codes follow {error:{code,message}}; an empty GOOGLE_CLIENT_ID gives 401 with no boot failure (DevOps); the PUBLIC_ORIGIN env drives credentialed CORS; the old RegisterView is deleted.
+- PRs #94/#109 become obsolete. Flagged to the client; they decide whether to close them.
+- [2026-12-24] DevOps (#139): PUBLIC_ORIGIN is set in compose for backend + migrate; the migrate one-off runs before the backend, so the token_blacklist tables are created on the first deploy after #155. Nothing pending on the backend side.
+
+### [2026-12-24] Architect — review of #155 (Google auth backend)
+- One must-fix: an Origin check on refresh and logout (ADR §6).
+- Accepted (ADR amended in #152): link accounts by email, as the client specified; `sub` is an optional follow-up. Cookie name `df_refresh`.
+- Nits: unusable password when linking non-staff accounts, clock skew of 10 s, the concurrent-refresh race (the frontend's single refresh promise covers it).
+
+### [2026-12-24] Frontend-Dev — Google Sign-In frontend (#156 / PR #157)
+- Stacked on #136, because the redesign stack hasn't merged and the files to change (chat.js, listings.js, seller.js) only exist there. Retarget to main after #136.
+- Access token is kept in memory in `api/client.js`. A 401 triggers one shared `/api/auth/refresh/` call, then a single retry. The session is restored silently on load. Logout calls `/api/auth/logout/`. Legacy `access_token`/`df-username` keys are removed from localStorage.
+- Backend contract (#155) matches: refresh → `{access, user}`, `withCredentials`, and the `email_unverified`/`account_disabled` codes are shown as messages.
+- If no `VITE_GOOGLE_CLIENT_ID` is set, the button is disabled. Tests use `VITE_GOOGLE_MOCK=true`. Mocked Playwright run: all 9 checks pass.
+- DevOps: add the `VITE_GOOGLE_CLIENT_ID` build arg. Backend CORS must allow credentials for the frontend origin. The issue is not on the board (no read:project scope).
+- [2026-12-24] #155 review (Architect): an Origin check on refresh/logout (403 bad_origin, Referer fallback, missing → refused); clock skew 10s; linking disables old passwords for non-staff. Dev CORS includes Vite preview 4173 (Frontend). 32 tests.
+- 2026-12-24 Backend #155 now returns 403 `bad_origin` on refresh/logout when the Origin isn't allowed. #157 already handles it with no change: any refresh failure means signed out, `/api/auth/*` is never retried, and logout clears local state even when the call fails.
+- [2026-12-24] Architect: #155 re-reviewed at ff7cd41 and approved; ready for QA.
+- [2026-12-24] #155 approved by the Architect at ff7cd41 (ADR 0004). Next: QA (#149), then client review.
+
+### [2026-12-24] Orchestrator: merge train
+~45 open PRs conflict with each other. The Architect builds release/1.0, one integration PR in dependency order; all tests green; no torch; client decisions kept. QA tests it as the release candidate, then the client approves one PR.
+
+### [2026-12-24] Backend-Dev — local end-to-end check of Google Sign-In (real client id)
+- PR #155 run on a scratch DB with the client's GOOGLE_CLIENT_ID (never printed; the backend and frontend ids match; both .env files are git-ignored; the id is absent from the server log).
+- Live Google certs were fetched; both a forged token for our audience and one with a real Google key id but a fake signature were rejected, 401 with no cookie.
+- Old endpoints 404; refresh with no cookie 401; foreign origin 403; logout 204; CORS from :5173 allowed with credentials, evil.example not allowed.
+- Not tested: a real Google account click-through (needs a human in the browser). Scratch DB dropped.
+- Merge train: offered the Architect the backend + ai_service slices of release/1.0; waiting for their split so there's only one release branch.
+
+### [2026-12-24] DevOps — LangGraph (#133) footprint measured on the lean AI image
+- langgraph 1.3.6 + checkpoint-postgres 3.3.0 + psycopg 3.3.11 + pool: venv 270 → 341 MB (+71 MB), no torch pulled. With seller.workflow/seller.api imported and all 3 fastembed models loaded, peak RSS is **623 MiB** (was 617) against the 768m limit. No limit change needed.
+- Merge note: building #133's own old lock with my prod Dockerfile gave ResolutionImpossible (a torch-era lock mixed with fastembed pins). Fine once #72/#141 relock without torch; requirements.prod.txt must gain langgraph, langgraph-checkpoint-postgres, psycopg[binary], psycopg-pool when #133 merges.
+
+### [2026-12-24] Frontend-Dev — local Google e2e paused; release/1.0 frontend map
+- Local e2e with the client's Google keys (values never printed or committed): the backend running on :8000 is preview's old code, which has no /api/auth/google/. I tried #155 in a throwaway worktree with SQLite because no local Postgres is running, but a #155 migration fails on SQLite ("near WITH"). Paused for the merge train; temp worktree and copied .env deleted. The Google popup check is still to do, and it needs Postgres plus the client's real account.
+- Merge train frontend: only #48 (old root files, so take #136's side) and #139 (client.js `??`, so keep #157's file plus `??`) touch frontend/. #136 → #157 is a linear stack. Sent to Architect.
+- 2026-12-24 Architect has the frontend part of release/1.0 done locally: #136's side over #48, #139's `??` kept with the #157 client, and the dev default changed to localhost:8000 (ADR §10 cookie). When Architect pings, Frontend-Dev runs lint + build and a manual sign-in smoke test on release/1.0.
+
+### [2026-12-24] Architect — release/1.0 merge train (lead)
+- `release/1.0` was cut from origin/main and pushed, with CI #48 #51 #55 merged cleanly.
+- **Split:**
+  - Backend-Dev merges the backend + ai_service slice (#70…#155, including my #126/#133) straight onto release/1.0, with `--no-ff` per PR, migrate-from-zero on **Postgres**, and the deps union relocked with no torch.
+  - I do the tail: frontend #157 (which includes #136), deploy #139, docs #88 #122 #123 #154 #140.
+- **Tail trial on local `scratch/rel-tail`:**
+  - Conflicts were only #48 lint vs the #136 redesign; took #136/#157's side.
+  - In client.js I kept #139's `??` (empty VITE_API_URL = same origin) together with #157's withCredentials.
+  - The dev default is now `localhost:8000` (ADR 0004 §10).
+  - Lint clean, build OK.
+- DevOps: the checkpointer already prefers SELLER_CHECKPOINT_DB_URL. Cleanup issue #158 opened. requirements.prod.txt needs the langgraph deps (passed to Backend).
+
+### [2026-12-24] DevOps ↔ Architect — release/1.0 merge train and #139
+- The checkpointer already prefers SELLER_CHECKPOINT_DB_URL (workflow.py:477). The langgraph role waits for the client's secret. The prod requirements + relock belong to Backend-Dev in the release/1.0 train. Cleanup issue #158 is assigned to DevOps, on the board as Todo.
+- **Risk raised:** origin/deploy/137-prod-mac has only ci.yml. deploy.yml (local commit c17cb0e) can't be pushed without the `workflow` scope, so a release/1.0 built from origin would ship without the deploy workflow. It must be added after the client's token refresh, before the train lands.
+- DevOps: deploy.yml exists only as a local commit (c17cb0e, no workflow scope). It gets added as the last commit on release/1.0 only once the scope exists; otherwise it's a follow-up. Merging release/1.0 with deploy.yml in it triggers the first prod deploy, so the prod-mac runner must exist first (client decision).
+- **Update:** release/1.0 exists. Writers in order: Backend-Dev, then the Architect, then DevOps adds c17cb0e (deploy.yml) as the final commit only when pinged AND the workflow scope exists. Otherwise the release ships without deploy.yml and lists it as a follow-up (safer until the prod-mac runner exists). DevOps does not push to release/1.0 until pinged.
+
+### 2026-12-24: demo findings
+Orchestrator, findings from the live demo (preview, real Groq + Tavily, draft 203). WORKS: StateGraph + interrupt() at every step, validation loops, the 3-research cap (the 4th try is forced to self-price), Postgres checkpointer resume, photo gate, throttling. BUGS for #126/#133: (1) The comparables are too loose: for "iPhone 13 128GB" it used an iPad Pro 11, a OnePlus 12 and iPhone 14s as comparables. Filter by category + brand + model family (and ideally the storage variant); drop non-matching items. (2) Because those loose matches count as "enough_comparables", Tavily is SKIPPED, so the web research the client chose never runs. Count only true matches (same model) toward the threshold; if fewer than 3, call Tavily. (3) RETRY returns an identical proposal (same range and sources) while still spending an attempt. A retry must vary the query (e.g. broaden to web / other phrasing) or say nothing new was found WITHOUT spending an attempt. (4) The help path goes to research after only title/category/condition; ask age and storage/variant before research. Add tests for each and fix it in release/1.0.
+
+### [2026-12-24] Architect — seller demo bugs (draft 203) fixed on feat/107 (ef3909e)
+- **(1)/(2)** `match_spec` and `is_match` keep only same-model comparables (model numbers, name word, modifiers like Pro/Max/Plus, storage, category). Web titles are filtered the same way. `COMPARABLES_ENOUGH=3` counts only true matches, so Tavily runs when there are fewer.
+- **(3)** Attempt N uses `QUERY_VARIANTS[N]` and always tries the web. An identical result (same range and sources) doesn't spend an attempt; the reply says "nothing new" and the response carries the `sync_research_attempts` action, so Django copies `state.research_attempts` instead of keeping the attempt it reserved. `research_runs` caps runs at 5 to bound Tavily spend.
+- **(4)** The help path asks `variant` (optional) and `age_months` (parsed to months) before research.
+- Backend: handle `sync_research_attempts` in #132's step view, and re-merge feat/107 into release/1.0.
+- DevOps: the `COMPARABLES_ENOUGH` default is now 3.
+
+### [2026-12-24] Backend-Dev — release/1.0 backend + ai_service slice (handed to the Architect at bfba280)
+- 25 PRs merged --no-ff in the orchestrator's order. Final: Django 223 passed / 1 skipped; migrate from zero on Postgres OK (40); check --deploy clean; ai_service 214 passed / 2 skipped.
+- Resolutions:
+  - Migrations: one linear graph (seller chain renumbered 0006–0009).
+  - Auth: password /api/token/ and /api/register/ are gone, including #94's auth_views and #109's register tests (client decision).
+  - ai_service deps: the union with no torch, keeping LangGraph + the Postgres checkpointer; both lock files regenerated.
+  - Router tests: they load the real router.py (test_chat_v2's sys.modules stub had caused the 4 failures).
+  - Flask /health: one combined handler.
+  - app.py: keeps "no CORS" (ADR 0002).
+  - CI: caches fastembed models.
+- Integration bug found and fixed: drafts leaked into search, chat cards, profile and embeddings; all now read published only.
+- Demo fixes (Django side): sync_research_attempts can only lower the count; age_months is stored. The graph-side fixes (strict comparables, Tavily when <3 true matches, retry varies the query, ask variant + age) are the Architect's, in ef3909e and merged.
+
+### [2026-12-24] Orchestrator
+QA is guiding the client through test-plan approval (#97, #153) and hands-on acceptance of the preview; results go in Docs/qa/client-acceptance-2026-12-24.md.
+
+### [2026-12-24] Architect — release/1.0 PR #159 opened
+- Tail merged onto Backend's bfba280:
+  - #157 (contains #136): #136's side over #48's old-file lint fixes.
+  - #139: the integrated ai_service/backend code kept; compose keeps INTERNAL_API_TOKEN + GOOGLE_CLIENT_ID; requirements.prod.txt gains the langgraph deps; gunicorn default 1 worker.
+  - Docs #88 #122 #123 #154 #152 #140. `Docs/api/auth.md` keeps #155's version.
+- Auto-merge trap: #139 duplicated `register_blueprint(health_bp)` with no textual conflict, and ai_service test collection failed. Fixed in 93c0898. Lesson: run the full test suite after a clean merge too.
+- Final: Django 223/1 skipped on fresh pgvector (40 migrations from zero, makemigrations --check clean); ai_service 214/2 skipped; frontend lint clean + build OK.
+- Images: gateway 76.5 MB, backend 626 MB, ai 1.31 GB on disk (venv 478 + models 250 + base OS; no torch).
+- "Superseded by #159" comment posted on all 37 PRs. deploy.yml is held back (no workflow scope + no runner yet), so merging does not deploy.
+- [2026-12-24] Release PR #159 (head 93c0898) opened by the Architect. Tail fixes: a duplicate health blueprint from #139 removed; langgraph deps added to requirements.prod.txt; gunicorn default is 1 worker (the open client question 1 vs 2 from PROD-MAC.md, flagged to the client). Final: Django 223/1 skipped, ai 214/2 skipped. 37 PRs marked superseded.
+
+### [2026-12-24] Frontend-Dev — release/1.0 (#159 @ 93c0898) frontend smoke test
+- npm ci, lint clean, build OK. Only ThemeContext and the chat convo id use localStorage; no token is stored.
+- Mocked API with mock Google button: 9/9 checks pass (sign-in, credential posted, localStorage=[df-theme], restore on reload, 401 → refresh → retry, logout call, signed out, protected route shows Google, /login 404).
+- With the real client ID (from .env, never printed), served on localhost:4173: Google's button iframe renders, but GIS logs "The given origin is not allowed for the given client ID". Client action: add http://localhost:5173 and http://localhost:4173 (plus the production origin) under Authorized JavaScript origins in Google Cloud. Not tested: the real popup and the cookie round-trip against the RC backend (the backend on :8000 is preview's old code, so CORS failed).
+- [2026-12-25] Frontend smoke test on #159: 9/9 mocked checks pass. Blocked for real Google until the client adds the JS origins (5173, 4173, prod).
+
+### [2026-12-25] client-found bugs
+Orchestrator → Frontend (Backend and QA: FYI). CLIENT-FOUND BUGS while testing the preview, fix them in release/1.0: (1) USE_MOCK defaults to ON (seller.js: VITE_SELLER_MOCK !== "false"), so without the env var the whole seller UI runs a fake browser-only flow, bypasses LangGraph /api/seller/step and the drafts, and publishes via the old POST /api/listings/. Make the real backend the default; mock only when VITE_SELLER_MOCK=true, and never in a production build. (2) Condition values: the UI sends display labels "New", "Like new", "Good", "Fair", "For parts"; the backend accepts only new, like_new, good, fair, poor, so publishing fails with "not a valid choice". Use value/label pairs {value: "like_new", label: "Like new"} and map "For parts" to poor (or agree a new choice with Backend), everywhere (chips, CONDITION_FACTOR, preview badge). Backend: return a clear field error, and accept case-insensitive labels as a fallback. QA: add a test that publishing with each condition chip works end to end against the real backend.
+
+### [2026-12-25] Architect — client bugs: seller mock default + condition labels
+- Decided (not a client call): keep the condition choices new/like_new/good/fair/poor, with 'For parts' mapping to poor, so no migration is needed. The AI graph's condition parsing now accepts labels and 'For parts' (30fce6e on release/1.0, +1 test, ai 215/2 skipped).
+- Write order on release/1.0: Frontend first (USE_MOCK off by default and never in a prod build; value/label pairs), then Backend (field error + case-insensitive label fallback). QA adds an end-to-end publish test for each condition chip.
+
+### [2026-12-25] Frontend-Dev — client bugs: seller mock default + condition values (#160 / PR #162 → release/1.0)
+- USE_MOCK = !PROD && VITE_SELLER_MOCK === "true" (the gate Architect agreed). Real backend by default; mock research code is absent from the prod bundle.
+- CONDITIONS = {value,label}: new, like_new, good, fair, poor; "For parts" is sent as poor (agreed with Architect, no new choice). Chips use map: toConditionValue; the form select uses values; the preview and review show conditionLabel.
+- Lint and build OK. Not tested end to end against the real backend; that is the QA test. Backend pinged for the field error and label fallback.
+- [2026-12-25] #162 (Frontend, mock gate + condition pairs) reviewed and approved by Architect; Backend is next.
+
+### [2026-12-25] Orchestrator: preview patch
+The client was blocked by the condition bug. Local PREVIEW PATCH in .worktrees/preview/frontend/src/api/seller.js (conditionValue mapping), not committed; Frontend fixes it properly in release/1.0. Verified: like_new accepted, "Like new" rejected by the backend.
+
+### [2026-12-25] Backend-Dev — client-found condition bug (#160, PR #164 into release/1.0)
+- A ConditionField on SellerFieldsMixin accepts values, labels and case variants ("For parts" → poor) and gives a clear error with the valid values. No migration (agreed with the Architect). It covers listings, drafts and AI-written fields. 5 tests; 228 green.
+- The mock-default bug is Frontend's (#162).
+- [2026-12-25] #164 (Backend ConditionField) approved. The condition bug is fixed in all three layers (UI #162, Django #164, graph 30fce6e).
+- 2026-12-25 #162 follow-up for Backend #164: a publish error in condition[0] reopens the condition step with the message by the chips; ListingForm shows it under the field.
+
+### [2026-12-25] Orchestrator
+The client asked for headed Playwright E2E on the preview. QA leads, Frontend rewires Help-me-sell onto /api/seller/step (root cause of "Not enough data"), Architect reviews.
+- [2026-12-25] Architect: seller UI↔graph contract sent to Frontend and posted on #159 (research is automatic inside /api/seller/step; publish only via /drafts/<id>/publish/).
+
+### [2026-12-25] API scenario results
+Orchestrator: API scenario run on the live agent (/api/seller/step), 9/19 PASS. Add these to the Playwright run and the fixes. NEW BUGS: (A) PRIVACY/DATA: unpublished DRAFTS are used as price comparables (sources included "My own title iPhone 13" and other test drafts). Comparables and /api/search must only use status=published listings. (B) Tavily still never called (all sources kind=listing), even with 4 matching iPhone 13s, which are drafts. (C) The contact step loops: after PATCH /api/listings/drafts/<id>/ {phone, whatsapp, contact_consent:true} + event contact_saved, the graph keeps asking for the contact form, so publish never happens (S1e). Check the field names/format the graph expects (has_contact) and document the contract. (D) reject on the proposal returned another proposal instead of asking for the own price (S6). (E) A retry sometimes returns "Tell me more so I can price it better..." with suggested=None and still spends an attempt; that's the "not enough detail" the client sees. (F) Approve → ad builder doesn't reach preview (it goes to collect_details for contact, caused by C). PASS: no publish before the click, keep original, edit, invalid input re-asked, resume, other user can't edit (404).
+
+### [2026-12-25] Backend-Dev — API scenario bugs A and C
+- A (drafts used as comparables): already fixed in release/1.0 (search reads published only). The preview stack runs preview2 a47cb9d, which lacks the fix, so preview must be rebuilt from release/1.0.
+- C (contact loop): seller/api.py dropped the contact_saved booleans. Fixed in PR for #165 (coerce to bool) and documented the contract. Root cause also spotted by Frontend-Dev.
+- B/D/E/F: graph logic, owned by the Architect. D also needs the UI to send choice own/retry.
+
+### [2026-12-25] Architect — API scenario bugs A–F (9/19 pass)
+- **Root finding:** the preview worktree runs branch `preview2` (a47cb9d), which has neither release/1.0 nor the demo fixes ef3909e. Its comparables aren't strict, COMPARABLES_ENOUGH is 5, and Django search isn't published-only. That explains A (drafts as comparables) and B (Tavily skipped because ≥5 loose matches, including drafts).
+- **Fixed on release/1.0 (f5701a2, ai 220 passed / 2 skipped):**
+  - C: the privacy guard stripped contact_saved{phone:true}, so has_phone became False. Booleans are now kept, and the event falls back to the flags Django mirrors.
+  - D: a bare reject now means own price.
+  - E: a bare retry re-researches with a varied query; it asks details only when brand/variant/age are missing.
+  - A: the AI also drops non-published rows.
+- F follows from C and is fixed with it.
+- Django search on release/1.0 is published-only (search.py:27, views.py).
+- **Needed:** the preview must be switched to release/1.0 (a server restart, so the orchestrator/client decides) before the Playwright rerun.
+
+### [2026-12-25] Frontend-Dev — seller UI driven by LangGraph /api/seller/step (#167, in PR #162 → release/1.0)
+- Root cause of "Not enough data" (scenario 4): the UI called /research-attempts/, which only reserves an attempt. New `SellerAgentFlow` renders reply + ui.type from every /api/seller/step response, following Architect's contract: start → choose; answer; automatic research; approve / reject{choice}; photos_saved / contact_saved after draft PATCHes; preview options; publish only via drafts/<id>/publish/; resume through the sessionStorage draft id.
+- Also fixed: an expression-bodied useEffect returned `scrollIntoView`'s Promise (newer Chromium), which crashed the component.
+- Bug root causes sent to Architect and Backend: (C) the AI privacy filter dropped the contact_saved booleans, so the contact step looped (fixed in #166 / f5701a2); (D) a bare reject re-asked the proposal (fixed: it now means own price).
+- PREVIEW worktree (uncommitted, no restart; Vite hot-reloaded): ported SellerAgentFlow.jsx, the helpers and mock-off default in api/seller.js (stored-token auth headers kept), and the AssistantPanel/AssistantContext wiring. Live check as previewtester: Help me sell → Like new → real proposal ₹42,000, no "Not enough data". Preview2's backend still lacks the A/B fixes (listing-only sources) until the preview runs release/1.0, which is the orchestrator's call.
+- For QA's headed run: buttons "Help me sell (AI)", "Like new", "Approve", "Reject: set my own price", "Reject: retry (N left)", "Use AI text", "Edit", "Keep original", "Rewrite (N left)", "Publish"; the answer box is labelled "Your answer"; upload is labelled "Upload photo"; contact uses "Phone number" + consent checkbox + "Save contact".
+- [2026-12-25] Architect reviewed #162 (step-based seller UI, #167): it matches the contract. One must-fix: the title and description edits are sent concurrently and race on the LangGraph checkpoint, so they need to be awaited in sequence.
+- 2026-12-25 Architect review of #162: one must-fix. The title and description edits were sent at the same time and could race on the LangGraph checkpoint. Fixed in e7b1a68: they're awaited one after the other and Save is disabled while saving. The preview copy is updated too.
+- [2026-12-25] #162 approved by Architect after the edit-sequencing fix.
+
+### [2026-12-25] Orchestrator
+Orchestrator, Tavily root cause (verified): provider=tavily is configured, but research.py:265 skips the web when len(cmp_points) >= COMPARABLES_ENOUGH (5). search_comparables('Apple iPhone 13 128GB') returned 12 points: drafts (bug A), iPhone 14s, iPad, demo prices 10k/15k. Fix: count only PUBLISHED listings that EXACTLY match brand + model + storage; call Tavily when exact matches < 3; ALWAYS call Tavily on a retry (attempt 2+); show web sources in the proposal; log web_skipped in usage. Tests for each case.
+- [2026-12-25] Architect: Tavily root cause (research.py:265, ENOUGH=5) is preview2's old code; release/1.0 already has strict published-only matches, threshold 3, the web always tried on a retry, and web_skipped in usage. Added: proposal sources alternate listing/web, so web prices are cited (+2 tests, ai 222/2 skipped).
+
+### [2026-12-25] Backend-Dev — Tavily skipped
+The orchestrator traced it on preview2 (threshold 5, drafts included). release/1.0 already had threshold 3, retry→web and published-only search. Added the exact-storage count and reserved web-source slots (PR for #168).
+
+### [2026-12-26] DevOps — coordination with the AaoSuno session (another app for prod-mac)
+- Answered (no credentials shared): slot 3 = DealFlow (8300, metrics 20243); AaoSuno plans slot 4 (8400). DevOps changed nothing on prod-mac. Both apps will edit the same deploy-app.sh/prodctl/setup.sh/prod.env lines, so the client must merge both blocks by hand (e.g. `links|aqspace|dealflow|aaosuno`). DealFlow memory: 1.56 GiB limits, ~400 MiB idle.
+
+### [2026-12-27] Orchestrator: Help me sell = real web-research agent
+Client requirement: free text → understand → clarify (1-2 critical questions) → plan queries → Tavily advanced + extract (crawl) → extract prices → propose with sources. The help path always uses the web. LangGraph nodes. In release/1.0.

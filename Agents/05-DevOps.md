@@ -84,3 +84,6 @@ FRONTEND: remove the Login and Register pages, routes and links; add the @react-
 QA: test cases for sign-in, session restore after reload, silent refresh after 15 min, logout, the old /api/token/ and /api/register/ returning 404, and no token in localStorage.
 DEVOPS: add GOOGLE_CLIENT_ID (backend) and VITE_GOOGLE_CLIENT_ID (frontend build arg) to env.production.example, compose and deploy.yml (#139); the cookie must work behind workers.dev → cloudflared (Secure, the correct Host / X-Forwarded-Proto).
 DOCS-PERF: update Docs/auth (replace GOOGLE_AUTH_GUIDE with the final flow and a sequence diagram), the API docs, the Postman collection (google, refresh, logout; remove register/token), README setup, and the client's Google Cloud setup steps.
+
+### 2026-12-24 — CLIENT DECISION: Google Sign-In replaces password login
+DevOps part: GOOGLE_CLIENT_ID (backend) + VITE_GOOGLE_CLIENT_ID (frontend build arg) in env.production.example, compose, deploy.yml (#139); cookie must work behind workers.dev → cloudflared (Secure, Host, X-Forwarded-Proto).
