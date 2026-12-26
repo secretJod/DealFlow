@@ -305,6 +305,12 @@ const optionLabel = (node, opt) => {
   return conditionLabel(toValue(opt)) || opt;
 };
 
+/** Put `pick` into the answer, replacing an earlier pick from the same question. */
+const pickInto = (text, group, pick) => {
+  const parts = text.split(",").map((x) => x.trim()).filter((x) => x && !group.includes(x));
+  return [...parts, pick].join(", ");
+};
+
 function StepInput({ ui, node, input, setInput, onChoice, onAnswer, onSkip, onPhoto, onContact, field }) {
   if (ui.type === "choices") {
     const left = ui.attempts_left;
@@ -349,11 +355,14 @@ function StepInput({ ui, node, input, setInput, onChoice, onAnswer, onSkip, onPh
     // ADR 0003 §8.7: {type:"clarify", fields, choices:{field:[…]}} → answer{text} or skip.
     const choices = ui.choices || {};
     const fields = ui.fields?.length ? ui.fields : Object.keys(choices);
+    const multi = fields.filter((f) => choices[f]?.length).length > 1; // two questions: chips fill the box, Send answers both
     return (
       <div className="space-y-2">
         {fields.filter((f) => choices[f]?.length).map((f) => (
           <div key={f} className="flex flex-wrap gap-2" role="group" aria-label={`Choose ${f}`}>
-            {choices[f].map((c) => <Button key={c} size="sm" variant="secondary" onClick={() => onAnswer(String(c))}>{c}</Button>)}
+            {choices[f].map((c) => (
+              <Button key={c} size="sm" variant="secondary" onClick={() => (multi ? setInput(pickInto(input, choices[f], String(c))) : onAnswer(String(c)))}>{c}</Button>
+            ))}
           </div>
         ))}
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); onAnswer(input); }}>
