@@ -72,6 +72,9 @@ class Listing(models.Model):
     # The seller's own wording, kept when the AI text is applied at publish.
     original_title = models.CharField(max_length=200, blank=True, default="")
     original_description = models.TextField(blank=True, default="")
+    # "Here's what I understood" (help-path research agent): structured details the understand
+    # node extracted from the seller's free text; the seller can correct them.
+    understood = models.JSONField(default=dict, blank=True)
 
     def __str__(self):
         return self.title

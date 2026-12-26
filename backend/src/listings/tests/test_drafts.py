@@ -352,7 +352,7 @@ class SearchUsageTests(TestCase):
             self.assertEqual(self.call(token="").status_code, 403)  # fail closed
 
     def test_bad_calls(self):
-        for bad in [0, 4, "2", True, None]:
+        for bad in [0, 21, "2", True, None]:
             self.assertEqual(self.call(bad).status_code, 400, bad)
 
 
