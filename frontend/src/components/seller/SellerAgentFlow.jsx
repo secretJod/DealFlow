@@ -291,7 +291,7 @@ function SellerAgentFlow({ mode, onExit }) {
               {error.retry && <Button size="sm" variant="secondary" onClick={error.retry}>Try again</Button>}
             </p>
           )}
-          {!busy && <StepInput ui={freeText ? { ...ui, type: "free_text" } : ui} node={node} input={input} setInput={setInput} onChoice={onChoice} onAnswer={answer} onPhoto={onPhoto} onContact={onContact} field={step?.state?.pending_field} />}
+          {!busy && <StepInput ui={freeText ? { ...ui, type: "free_text" } : ui} node={node} input={input} setInput={setInput} onChoice={onChoice} onAnswer={answer} onSkip={() => send({ type: "skip" }, { echo: "Skip" })} onPhoto={onPhoto} onContact={onContact} field={step?.state?.pending_field} />}
         </div>
       )}
     </div>
@@ -305,7 +305,7 @@ const optionLabel = (node, opt) => {
   return conditionLabel(toValue(opt)) || opt;
 };
 
-function StepInput({ ui, node, input, setInput, onChoice, onAnswer, onPhoto, onContact, field }) {
+function StepInput({ ui, node, input, setInput, onChoice, onAnswer, onSkip, onPhoto, onContact, field }) {
   if (ui.type === "choices") {
     const left = ui.attempts_left;
     return (
@@ -343,6 +343,26 @@ function StepInput({ ui, node, input, setInput, onChoice, onAnswer, onPhoto, onC
           <Button type="submit" size="sm" disabled={!input.trim()}>Send</Button>
         </div>
       </form>
+    );
+  }
+  if (ui.type === "clarify") {
+    // ADR 0003 §8.7: {type:"clarify", fields, choices:{field:[…]}} → answer{text} or skip.
+    const choices = ui.choices || {};
+    const fields = ui.fields?.length ? ui.fields : Object.keys(choices);
+    return (
+      <div className="space-y-2">
+        {fields.filter((f) => choices[f]?.length).map((f) => (
+          <div key={f} className="flex flex-wrap gap-2" role="group" aria-label={`Choose ${f}`}>
+            {choices[f].map((c) => <Button key={c} size="sm" variant="secondary" onClick={() => onAnswer(String(c))}>{c}</Button>)}
+          </div>
+        ))}
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); onAnswer(input); }}>
+          <input autoFocus value={input} onChange={(e) => setInput(e.target.value)} aria-label="Your answer" placeholder={fields.length > 1 ? "e.g. Shine, about 15,000 km" : "Type your answer…"}
+            className="h-10 flex-1 rounded-lg border border-border bg-surface px-3 text-sm" />
+          <Button type="button" variant="ghost" size="sm" onClick={onSkip}>Skip</Button>
+          <Button type="submit" size="sm" disabled={!input.trim()}>Send</Button>
+        </form>
+      </div>
     );
   }
   if (ui.type === "upload_photos") {
