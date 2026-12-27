@@ -71,7 +71,7 @@ Agents return partial updates only to their own keys plus `next` and `usage` (re
 
 ## 4. Provider-pluggable agents
 
-`agents/providers.py`: `get_llm(agent_name)` reads `AGENT_PROVIDER_<NAME>` (default `groq`) and `AGENT_MODEL_<NAME>`. Only Groq is implemented now. Adding NVIDIA or Gemini means a new adapter class plus a key from the client. **Ask ❓ the client before any new provider** (it needs a secret and may cost money). Every agent reports `usage.provider[agent]`, `tokens[agent]` and `timings_ms[agent]`.
+`multiagent/providers.py`: `get_llm(agent_name)` reads `AGENT_PROVIDER_<NAME>` (default `groq`) and `AGENT_MODEL_<NAME>`. Only Groq is implemented now. Adding NVIDIA or Gemini means a new adapter class plus a key from the client. **Ask ❓ the client before any new provider** (it needs a secret and may cost money). Every agent reports `usage.provider[agent]`, `tokens[agent]` and `timings_ms[agent]`.
 
 ## 5. Latency budgets
 
@@ -79,7 +79,7 @@ moderation ≤ 300 ms (rules ≤ 20 ms; the LLM check only when a rule flags the
 
 ## 6. Migration plan (no big bang)
 
-1. `agents/` package: AgentState, supervisor, providers, moderation; wrap the existing seller nodes as subgraphs. The seller test suite must stay green (the gate).
+1. `ai_service/multiagent/` package (not `agents/`, which would shadow the existing `agents.py` chat module; #206): AgentState, supervisor, providers, moderation; wrap the existing seller nodes as subgraphs. The seller test suite must stay green (the gate).
 2. Buyer: Django internal search + `SavedListing` + `/api/buyer/step` proxy; ai buyer intake + ranker; frontend buyer chat.
 3. QA (buyer cases + Google Sign-In E2E) and Docs-Perf (latency per agent).
 
