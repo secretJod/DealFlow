@@ -73,3 +73,8 @@ Google Sign-In is the only user login (no username/password register). DealFlow 
 
 ## Change: Help me sell = web-research agent (set 2026-12-27)
 The seller describes the item in one free-text message (e.g. "my bike honda 2 years old some scratch mumbai"). The agent extracts the details, asks only 1-2 price-critical questions (e.g. model, km), runs advanced web searches (Tavily advanced + page extraction) on Indian marketplaces/reviews, extracts real used prices, combines them with published exact-match DealFlow listings, and proposes a price range with reasons tied to the seller's details and clickable sources. The help path always uses web research; a retry uses different queries; max 3 attempts.
+
+## Change: Real market data knowledge base (set 2026-12-27)
+- No dummy/seed listings anywhere (dev, preview, prod).
+- Knowledge base `market_price` of real public price points (OLX, BikeDekho, CarDekho, Cashify, Quikr…) collected via Tavily search+extract; no personal data; sources and dates kept.
+- Seller research: knowledge base first when fresh close matches exist, otherwise live web (Tavily); every web result is saved back to the knowledge base.
