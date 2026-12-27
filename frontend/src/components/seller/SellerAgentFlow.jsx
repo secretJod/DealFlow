@@ -39,8 +39,10 @@ const PATH_BADGE = {
   mixed: { label: "Market data + web search", icon: "sparkles" },
 };
 const pathOf = (ui) => {
-  const p = String(ui.research_path || ui.path || ui.data_source || "").toLowerCase();
-  if (p.includes("kb") || p.includes("market") || p.includes("knowledge")) return p.includes("web") ? "mixed" : "kb";
+  // ADR 0005 §4: proposal.path = "kb" | "web" | "kb_partial" (KB topped up with a live web search).
+  const p = String(ui.path || ui.research_path || "").toLowerCase();
+  if (p === "kb_partial" || p.includes("web") && p.includes("kb")) return "mixed";
+  if (p.includes("kb")) return "kb";
   if (p.includes("web")) return "web";
   return null;
 };
@@ -314,7 +316,7 @@ function SellerAgentFlow({ mode, onExit }) {
               {error.retry && <Button size="sm" variant="secondary" onClick={error.retry}>Try again</Button>}
             </p>
           )}
-          {!busy && <StepInput ui={freeText ? { ...ui, type: "free_text" } : ui} node={node} input={input} setInput={setInput} onChoice={onChoice} onAnswer={answer} onSkip={() => send({ type: "skip" }, { echo: "I don't know" })} onPhoto={onPhoto} onContact={onContact} field={step?.state?.pending_field} />}
+          {!busy && <StepInput ui={freeText ? { ...ui, type: "free_text" } : ui} node={node} input={input} setInput={setInput} onChoice={onChoice} onAnswer={answer} onSkip={() => answer("don't know", "I don't know")} onPhoto={onPhoto} onContact={onContact} field={step?.state?.pending_field} />}
         </div>
       )}
     </div>
@@ -381,6 +383,7 @@ function StepInput({ ui, node, input, setInput, onChoice, onAnswer, onSkip, onPh
     const multi = fields.filter((f) => choices[f]?.length).length > 1; // two questions: chips fill the box, Send answers both
     return (
       <div className="space-y-2">
+        {ui.ack && <p className="text-sm text-muted" data-clarify-ack>{ui.ack}</p>}
         {fields.filter((f) => choices[f]?.length).map((f) => (
           <div key={f} className="flex flex-wrap gap-2" role="group" aria-label={`Choose ${f}`}>
             {choices[f].map((c) => (
