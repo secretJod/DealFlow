@@ -73,7 +73,7 @@ Agents return partial updates only to their own keys plus `next` and `usage` (re
 
 ## 5. Latency budgets
 
-intake ≤ 1.5 s/turn · listing_search ≤ 400 ms · pricing (KB) ≤ 1 s per batch · deal_ranker < 50 ms · buyer turn total ≤ 4 s (KB path) and ≤ 12 s if a web reference is fetched. The seller budgets are unchanged (ADR 0003 §8.4).
+moderation ≤ 300 ms (rules ≤ 20 ms; the LLM check only when a rule flags the message) · intake ≤ 1.5 s/turn · listing_search ≤ 400 ms · pricing (KB) ≤ 1 s per batch · deal_ranker < 50 ms · buyer turn total ≤ 4 s (KB path) and ≤ 12 s if a web reference is fetched. The seller budgets are unchanged (ADR 0003 §8.4).
 
 ## 6. Migration plan (no big bang)
 
