@@ -88,6 +88,7 @@ INSTALLED_APPS = [
     'src.listings',            # Corrected from 'src.listings' for standard structure
     'src.conversations',       # per-user chat memory (#22)
     'src.market',              # market-price knowledge base (ADR 0005)
+    'src.buyer',               # buyer deal agent (ADR 0006)
 ]
 
 MIDDLEWARE = [
