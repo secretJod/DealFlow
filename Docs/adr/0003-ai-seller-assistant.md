@@ -206,3 +206,88 @@ tokens). The worst case is 6 Tavily credits per listing; the global cap of 900/m
 − The AI service now needs DB access (`DATABASE_URL`, schema `langgraph`) and grows by ~30 MB disk / ~80 MB RAM.
 − A new external dependency and secret (`TAVILY_API_KEY`; the free tier needs no card).
 − Web price parsing is heuristic; quality is measured in QA (#112) on 20 sample products.
+
+## 8. Amendment 2026-12-27: the "Help me sell" path becomes a web-research agent
+
+**Status:** accepted (client requirement 2026-12-27). LangGraph, Tavily and Groq are kept (client choices).
+**Scope:** only the `help` path. The `self` path, `decide`, `write_ad`, `preview` and `publish` keep their contracts.
+
+### 8.1 New help-path graph
+
+```
+choose_path ──help──▶ understand ──▶ clarify? ──▶ plan_queries ──▶ web_research ──▶ extract_prices ──▶ combine ──▶ propose ──▶ decide
+                      (LLM JSON)    (interrupt,   (LLM, 2-4 q)    (Tavily advanced, (LLM per page,    (web + published
+                                     ≤2 questions)                 parallel, cached)  outliers out)     exact listings)
+decide ──retry──▶ plan_queries (broader, never same queries; attempts ≤ 3 server-side)
+decide ──approve──▶ ad_builder ▶ write_ad ▶ preview ▶ publish   (unchanged)
+```
+
+`collect_details` stays for the `self` path and as the fallback when the LLM is down (it asks the old field-by-field questions).
+
+### 8.2 State additions (`SellerState`)
+
+| key | type | written by |
+|---|---|---|
+| `free_text` | str | the first help message, verbatim (stored only in the checkpoint; never sent to Tavily) |
+| `understood` | dict (schema below) | `understand`, seller edits via `{type:"edit_understood", fields:{…}}` |
+| `clarify_asked` | list[str] | `clarify` (never asks the same field twice) |
+| `queries` / `query_history` | list[str] / list[list[str]] | `plan_queries` |
+| `pages` | list[{url,title,content}] | `web_research` (content trimmed to 6 kB/page) |
+| `web_prices` | list[PricePoint] | `extract_prices` |
+| `estimate` | {low,suggested,high,confidence,reasons[],sources[],missing[]} | `combine` |
+| `timings_ms` | dict node→ms | every new node; copied into `proposal.usage.timings_ms` |
+
+**`understood` schema** (Groq JSON mode, validated with pydantic; unknown → null, never guessed):
+`category, brand, model, variant, year, age_months, km, usage, condition (new|like_new|good|fair|poor), defects[], city, accessories[], confidence{field:0-1}`.
+Mapping rule examples: "some scratch" → condition `good`, defects `["cosmetic scratches"]`; "2 years old" → age_months 24; "mumbai" → city "Mumbai".
+
+### 8.3 Node contracts
+
+1. **understand** (LLM, temperature 0, JSON schema). Merges into `state.fields` (title is built as `brand model variant`). Emits `ui:"understood_card"` with `understood` so the UI shows "Here's what I understood" (editable). No interrupt of its own: the card is shown together with the clarify question or the research progress.
+2. **clarify** (interrupt). `CRITICAL = {vehicle:[model, km], phone:[model, storage], laptop:[model], default:[model]}`. Asks only fields in CRITICAL that are null *and* not in `clarify_asked`, **max 2 per turn, max 1 turn**. The question offers choices when the LLM can list them (e.g. "Which Honda model: Shine, Unicorn, Activa, SP 125? And roughly how many km?"). The answer is free text and goes back through `understand` (merge-only). Seller may skip.
+3. **plan_queries** (LLM, fallback to templates). 2-4 queries: ≥1 used-price query with city, ≥1 resale/age query, 1 new-price query (depreciation reference). `include_domains` per category: vehicles → olx.in, bikedekho.com, bikewale.com, cardekho.com, carwale.com, droom.in; phones/laptops → olx.in, cashify.in, quikr.com, smartprix.com; furniture → olx.in, quikr.com, pepperfry.com. Retry: attempt N must produce a query set not in `query_history` (broaden: drop city, add year range, drop include_domains).
+4. **web_research** (Backend's Tavily client): `search_depth="advanced"`, `include_raw_content=True`, `max_results=5`, queries in parallel (thread pool, 8 s timeout each); if raw content is empty, `/extract` on the top 3 URLs. Cache key `sha256(query+domains+depth)`, TTL 24 h. Budget guard stays: one env var, the existing `SEARCH_MONTHLY_LIMIT` (default 900, Django counter in `listings/search_usage.py`); it now counts **credits**, not calls (advanced search = 2, /extract = 1 per 5 URLs). There is no separate `TAVILY_MAX_MONTHLY`; when exhausted the node returns `pages=[]` with `missing=["web budget exhausted"]` (no crash). **The help path never skips web research** (no `enough_comparables` short-cut).
+5. **extract_prices** (LLM over each page, ≤6 kB): returns `[{price, url, title, year, km, condition, kind: used|new}]`. Only prices literally present in the text are accepted (the number must appear in the page string — anti-hallucination check). `kind=new` (on-road/ex-showroom/MRP) goes to the depreciation reference only. Outliers: drop outside 1.5×IQR (≥4 points) or outside 0.4×–2.5× median (fewer points).
+6. **combine** (deterministic Python, no LLM): used web prices + **published, exact-match** DealFlow listings (existing `is_match`). Adjustments (documented constants): age vs the comparable's year, condition multiplier (new 1.08, like_new 1.0, good 0.92, fair 0.82, poor 0.6), km band for vehicles, city ±0 by default. Output low/suggested/high (P25/median/P75 after adjustment), `confidence` = high (≥5 points, 2+ sources) / medium (3-4) / low (<3). `reasons` 3-5 bullets referencing the seller's details. If thin, `missing` says exactly what (e.g. "no used Shine prices for 2022-2023 found; only the new ex-showroom price ₹79k").
+7. **propose** renders estimate → text + `ui:"price_proposal"` with clickable `sources` (url, title, price, kind). Groq only phrases; numbers come from `combine`.
+
+### 8.4 Retry, budget, latency
+
+* retry → `plan_queries` with `attempt+1`; a fingerprint identical to the last estimate does not spend an attempt (existing rule); `research_attempts ≤ 3` (Django enforces too).
+* Target **< 15 s** total: understand ≤1.5 s, plan ≤1 s, web_research ≤8 s (parallel), extract ≤3 s (parallel per page), combine <50 ms. `usage.timings_ms` and `usage.tavily_credits` reported per turn.
+
+### 8.5 Ownership
+
+Architect: this design, review of every PR. Backend: `ai_service/seller/web.py` Tavily advanced/extract client + 24 h cache + budget, Django draft JSON field `understood` (mirrored like `fields`). AI nodes (understand/clarify/plan/extract/combine) are implemented in `ai_service/seller/agent/` against this contract — Backend owns them unless the orchestrator reassigns. Frontend: free-text first box, understood card (editable → `edit_understood`), proposal with source links. QA: Playwright bike example with live Tavily, assert ≥1 web source link. Docs-Perf: feature doc + latency/credits table.
+
+### 8.6 Tests (required before merge)
+
+10 free-text extraction cases (bike, phone, laptop, sofa; Hinglish/typos) with a recorded Groq fixture; mocked Tavily → price extraction + outlier removal + new-price exclusion; retry changes queries; budget exhausted path; clarify never re-asks a provided field; timings present in usage.
+
+### 8.7 Step response contract for the new nodes (Frontend ↔ ai ↔ Django)
+
+* `ui` is **always an object** `{type, …}` (never a bare string).
+* `understood` is a **top-level** key of every step response once the understand node has run (`snapshot_response` copies `values.understood`); it is also inside `state.understood`. The UI reads the top-level key only.
+* `node` values: `understand` (free-text box; event `{type:"answer", text}`), `clarify` (`ui:{type:"clarify", fields:[…], choices:{field:[…]}}`; event `{type:"answer", text}` or `{type:"skip"}`), then `decide`.
+* Proposal: `ui:{type:"price_proposal", low, suggested, high, currency:"INR", confidence, reasons[], sources[{url,title,price,kind}], missing[], options[], attempts_left}`. `snapshot_response` mirrors it (minus `type`) to top-level `proposal`, as today for `type:"proposal"`. The UI reads `step.proposal`.
+* `edit_understood` is accepted at `clarify` and `decide`; at `decide` it triggers a fresh research run only when a CRITICAL field changes (does not spend an attempt until the new estimate differs).
+
+## 9. Amendment 2026-12-27 (b): broker-style conversation in `understand` + `clarify`
+
+**Status:** accepted (client: "take the details like a broker does, in natural language"). The help path has no fixed question list; `collect_details` remains only as the LLM-down fallback.
+
+* **Slots** (`state.understood`, superset of §8.2): category, brand, model, variant, year/age_months, condition, defects[], km, storage/specs, accessories[], has_bill, warranty_months, city, reason_for_selling, expected_price. Each slot keeps `{value, confidence, source_turn}` internally; `"unknown"` marks a slot the seller said they don't know.
+* **Opening:** one natural prompt, "Tell me about what you're selling: what it is, how old, its condition and where you are." Any language mix is accepted (Hinglish, typos).
+* **Every seller message** → `understand` (Groq JSON, merge mode): fill or overwrite slots. **Corrections win** ("actually it's 3 years" overwrites age; the newest turn has priority). "Don't know / pata nahi" → slot = unknown, never asked again, confidence lowered.
+* **Broker turn** (`clarify`, interrupt): the reply = acknowledgement of what was heard ("Got it, a 2-year-old Honda in Mumbai with minor scratches.") + at most 2 questions, chosen by **price impact**: CRITICAL fields first (§8.3.2), then ad-value fields (accessories, bill, warranty, reason). Never a known or unknown slot. The LLM phrases the turn; the *choice* of slots is deterministic Python (testable).
+* **Stop rule:** stop when every CRITICAL slot is filled or unknown, **or** after 4 follow-up turns, **or** when the seller says "that's all / bas". Then the editable "Here's what I understood" card → research → proposal → photos/contact → write_ad → preview → publish (unchanged).
+* The ad writer receives all filled slots (no unknowns, no expected_price, no reason unless the seller wants it in the ad).
+* The response keeps the §8.7 contract: `ui:{type:"clarify", fields, choices, ack}`, with `understood` top-level.
+* **Tests (QA + unit):** Hinglish "Honda Shine hai, 2 saal purani, thode scratches, Mumbai"; out-of-order details across 3 messages; a correction; a "don't know"; the turn cap of 4; never re-asking a known slot.
+
+### 9.1 Response fields pinned (KB + broker), supersedes the names in ADR 0005 §4
+* `proposal.research_path` (mirrored from `ui.research_path`): `"kb"` (knowledge base only), `"web"` (web only), `"mixed"` (KB rows + this turn's web results). The ADR 0005 value `kb_partial` is dropped: if the web fails and KB rows exist, the result is `"kb"` with `confidence:"low"` and a `missing` entry.
+* `sources[]`: `{url, title, price, kind, source_name, observed_at (ISO 8601 date), city?}`. `kind` ∈ `market_used | market_new | listing | web_used | web_new`. `source_name` is a display name ("BikeWale"); listings use "DealFlow".
+* clarify: `ui:{type:"clarify", ack, fields, choices}`. `choices` may be `{}`, in which case the UI shows the text box only.
+* Events: `{type:"answer", text}` for answers and corrections. `{type:"skip"}` = "don't know" for **all fields asked in this turn** (they become `unknown`, never asked again). `{type:"skip", field:"km"}` marks only that field.
+* **No estimate:** when nothing usable was found, `low/suggested/high` are `null` and `confidence` is `"none"`, with `missing[]` saying exactly what's absent. The UI shows "I couldn't find enough prices to suggest one yet" plus `missing`, never ₹0.
