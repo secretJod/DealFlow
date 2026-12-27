@@ -37,3 +37,4 @@ Not in this PR: the single Tavily web reference when the KB is empty. It is a fo
 - The opening message stays the template.
 - Usage reports `provider.intake`, `tokens.intake` and `intake_llm{model, rejected, error}`. Slot extraction stays rules-only.
 - Turn it off with `BUYER_LLM_PHRASING=0`.
+**Web reference (#210):** when there are fewer than 3 buyable results AND the KB has no rows, the agent runs ONE Tavily search (brand + model required; credits go through the Django monthly budget). Prices found are returned as `market_refs` (`kind: web_used | web_new`, never buyable) and written back to the KB (origin live). The same item on the same thread never searches twice. `usage.tavily_credits` reports the cost. Turn it off with `BUYER_WEB_REFERENCE=0`.

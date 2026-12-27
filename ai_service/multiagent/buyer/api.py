@@ -29,9 +29,12 @@ def get_graph():
                 from seller import market, workflow
                 saver, _pool = workflow.make_checkpointer()
                 kb_on = os.getenv("SELLER_MARKET_KB", "1") != "0"
+                from . import tools
                 from .phrasing import make_phraser
+                web_on = os.getenv("BUYER_WEB_REFERENCE", "1") != "0"   # ADR 0006 §3 / #210
                 phraser = make_phraser() if os.getenv("BUYER_LLM_PHRASING", "1") != "0" else None   # #211
-                _graph = G.build_graph(saver, kb_fn=market.lookup if kb_on else None, phraser=phraser)
+                _graph = G.build_graph(saver, kb_fn=market.lookup if kb_on else None,
+                                       web_fn=tools.web_refs if web_on else None, phraser=phraser)
     return _graph
 
 
