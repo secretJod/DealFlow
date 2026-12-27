@@ -17,6 +17,8 @@ log = logging.getLogger("ai_service")
 
 from seller.api import bp as seller_bp  # noqa: E402  (AI Seller Assistant on LangGraph, #107)
 app.register_blueprint(seller_bp)
+from seller.market_ingest import bp as market_ingest_bp  # noqa: E402  ADR 0005 §3
+app.register_blueprint(market_ingest_bp)
 
 # Check if Key is loaded on startup
 print(f"--- 🔑 AI Key Check: {'Loaded' if os.getenv('GROQ_API_KEY') else 'MISSING'} ---")

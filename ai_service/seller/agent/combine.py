@@ -83,6 +83,17 @@ def listing_points(listings: list[R.PricePoint], u: dict) -> list[dict]:
     return out
 
 
+def source_of(p: dict) -> dict:
+    """ADR 0003 §9.1 source: {url, title, price, kind, source_name, observed_at, city?}."""
+    kind = p.get("ref_kind") if p["kind"] == "new_reference" else p["kind"]
+    out = {"url": p["url"], "title": (p.get("title") or "")[:120], "price": p.get("raw", p["price"]), "kind": kind,
+           "source_name": "DealFlow" if kind == "listing" else (p.get("source_name") or _domain(p["url"])),
+           "observed_at": p.get("observed_at") or datetime.date.today().isoformat()}
+    if p.get("city"):
+        out["city"] = p["city"]
+    return out
+
+
 def _r(x: float) -> int:
     step = 500 if x >= 20_000 else 100
     return int(round(x / step) * step)
@@ -90,6 +101,8 @@ def _r(x: float) -> int:
 
 def combine(used: list[dict], new: list[dict], listings: list[dict], u: dict,
             web_missing: list[str] | None = None) -> dict:
+    used = [{**p, "kind": "market_used" if p.get("kind") == "market_used" else "web_used"} for p in used]
+    new = [{**p, "kind": "market_new" if p.get("kind") == "market_new" else "web_new"} for p in new]
     points = []
     for p in used + listings:
         adj, _ = adjust(p, u)
@@ -100,7 +113,8 @@ def combine(used: list[dict], new: list[dict], listings: list[dict], u: dict,
     ref_used = False
     if len(points) < 3 and dep:
         points.append({"price": dep, "raw": int(statistics.median(p["price"] for p in new)), "kind": "new_reference",
-                       "url": new[0]["url"], "title": new[0]["title"]})
+                       "ref_kind": new[0]["kind"], "url": new[0]["url"], "title": new[0]["title"],
+                       "source_name": new[0].get("source_name"), "observed_at": new[0].get("observed_at")})
         ref_used = True
     if not points:
         if not missing:
@@ -122,9 +136,11 @@ def combine(used: list[dict], new: list[dict], listings: list[dict], u: dict,
     confidence = "high" if n_real >= 5 and len(domains) >= 2 else "medium" if n_real >= 3 else "low"
 
     # reasons (3-5 bullets) that reference the seller's details
-    web_n = len([p for p in points if p["kind"] == "used"])
+    web_n = len([p for p in points if p["kind"] == "web_used"])
+    kb_n = len([p for p in points if p["kind"] == "market_used"])
     lst_n = len([p for p in points if p["kind"] == "listing"])
-    src = " and ".join(filter(None, [f"{web_n} used listing{'s' if web_n != 1 else ''} on the web" if web_n else "",
+    src = ", ".join(filter(None, [f"{kb_n} recent price{'s' if kb_n != 1 else ''} from our market data" if kb_n else "",
+                                     f"{web_n} used listing{'s' if web_n != 1 else ''} on the web" if web_n else "",
                                      f"{lst_n} similar ad{'s' if lst_n != 1 else ''} on DealFlow" if lst_n else ""]))
     if src:
         reasons.append(f"Based on {src} for {title_of(u) or 'similar items'}.")
@@ -154,7 +170,7 @@ def combine(used: list[dict], new: list[dict], listings: list[dict], u: dict,
         if p["url"] in seen:
             continue
         seen.add(p["url"])
-        sources.append({"url": p["url"], "title": p["title"][:120], "price": p.get("raw", p["price"]), "kind": p["kind"]})
+        sources.append(source_of(p))
         if len(sources) == 5:
             break
     return {"suggested": _r(med), "low": _r(min(q1, med)), "high": _r(max(q3, med)), "n": len(points),
