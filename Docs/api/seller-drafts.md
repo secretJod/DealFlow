@@ -41,6 +41,6 @@ The LangGraph `write_ad` node (AI service) writes a polished title (≤ 70 chars
 ## Contact step contract (S1e)
 
 1. The UI saves numbers on the draft: `PATCH /api/listings/drafts/<id>/ {phone, whatsapp, contact_consent: true}`.
-2. Then it sends the step event `{"type": "contact_saved", "phone": true, "whatsapp": false}`. Values are **booleans**; a string number is coerced to `true` and never reaches the graph.
+2. Then it sends the step event `{"type": "contact_saved", "phone": true, "whatsapp": false}`. Values are **booleans**; a non-boolean value (e.g. a string number) is dropped by the privacy guard and never reaches the graph. A missing key keeps what Django mirrored (step 3).
 3. Django also mirrors `state.fields.has_phone` / `has_whatsapp` (true only when `contact_consent` is set and a number exists) on every step.
 4. The graph's contact field is satisfied when `has_phone or has_whatsapp`. A `contact_saved` without keys keeps the mirrored values and never resets them to false.
