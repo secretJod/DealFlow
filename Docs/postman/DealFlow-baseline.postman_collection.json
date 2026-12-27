@@ -28,6 +28,10 @@
     {
       "key": "frontendOrigin",
       "value": "http://localhost:5173"
+    },
+    {
+      "key": "buyerSession",
+      "value": ""
     }
   ],
   "event": [],
@@ -919,6 +923,456 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Buyer deal agent",
+      "description": "ADR 0006 §3 · Docs/features/ai-buyer-deal-agent.md. Needs accessToken from Auth (Google). The step requests log usage.timings_ms per agent to the console (latency per agent).",
+      "item": [
+        {
+          "name": "Buyer step — no token (401)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/buyer/step/",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": {\"type\": \"start\"}\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Buyer step — bad event type (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/buyer/step/",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": {\"type\": \"buy_now\"}\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('accessToken')) { console.log('no accessToken: run Auth (Google) sign-in first'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('code bad_request', () => pm.expect(pm.response.json().error.code).to.eql('bad_request'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Buyer step — unknown session (404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/buyer/step/",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"session_id\": \"00000000-0000-0000-0000-000000000000\",\n  \"event\": {\"type\": \"start\"}\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('accessToken')) { console.log('no accessToken: run Auth (Google) sign-in first'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));",
+                  "pm.test('code not_found', () => pm.expect(pm.response.json().error.code).to.eql('not_found'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Buyer step — start (new session)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/buyer/step/",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": {\"type\": \"start\"}\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('accessToken')) { console.log('no accessToken: run Auth (Google) sign-in first'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200, or 503/504 when the AI service is down', () => pm.expect(pm.response.code).to.be.oneOf([200, 503, 504]));",
+                  "if (pm.response.code === 200) {",
+                  "  const j = pm.response.json();",
+                  "  pm.test('has session_id, ui, usage', () => { pm.expect(j.session_id).to.be.a('string'); pm.expect(j).to.have.property('ui'); pm.expect(j).to.have.property('usage'); });",
+                  "  pm.collectionVariables.set('buyerSession', j.session_id);",
+                  "  pm.test('ui.type is known', () => pm.expect(['buyer_clarify','deals','market_reference','empty']).to.include(j.ui.type));",
+                  "  pm.test('no phone numbers in the response', () => pm.expect(JSON.stringify(j)).to.not.match(/(\\+?91[\\s-]?)?[6-9]\\d{9}/));",
+                  "  (j.ui.deals || []).forEach(d => pm.test('deal ' + d.listing_id + ' has reasons', () => pm.expect(d.reasons).to.be.an('array').that.is.not.empty));",
+                  "  pm.test('market refs have no listing_id (not buyable)', () => (j.ui.market_refs || []).forEach(m => pm.expect(m).to.not.have.property('listing_id')));",
+                  "  if (j.usage && j.usage.timings_ms) console.log('timings_ms', JSON.stringify(j.usage.timings_ms));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Buyer step — answer (Hinglish, budget)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/buyer/step/",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"session_id\": \"{{buyerSession}}\",\n  \"event\": {\"type\": \"answer\", \"text\": \"Honda Shine chahiye, 50k tak, Mumbai, jaldi\"}\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('accessToken')) { console.log('no accessToken: run Auth (Google) sign-in first'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200, or 503/504 when the AI service is down', () => pm.expect(pm.response.code).to.be.oneOf([200, 503, 504]));",
+                  "if (pm.response.code === 200) {",
+                  "  const j = pm.response.json();",
+                  "  pm.test('has session_id, ui, usage', () => { pm.expect(j.session_id).to.be.a('string'); pm.expect(j).to.have.property('ui'); pm.expect(j).to.have.property('usage'); });",
+                  "  pm.collectionVariables.set('buyerSession', j.session_id);",
+                  "  pm.test('ui.type is known', () => pm.expect(['buyer_clarify','deals','market_reference','empty']).to.include(j.ui.type));",
+                  "  pm.test('no phone numbers in the response', () => pm.expect(JSON.stringify(j)).to.not.match(/(\\+?91[\\s-]?)?[6-9]\\d{9}/));",
+                  "  (j.ui.deals || []).forEach(d => pm.test('deal ' + d.listing_id + ' has reasons', () => pm.expect(d.reasons).to.be.an('array').that.is.not.empty));",
+                  "  pm.test('market refs have no listing_id (not buyable)', () => (j.ui.market_refs || []).forEach(m => pm.expect(m).to.not.have.property('listing_id')));",
+                  "  if (j.usage && j.usage.timings_ms) console.log('timings_ms', JSON.stringify(j.usage.timings_ms));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Buyer step — refine (cheaper)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/buyer/step/",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"session_id\": \"{{buyerSession}}\",\n  \"event\": {\"type\": \"refine\", \"text\": \"cheaper\"}\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('accessToken')) { console.log('no accessToken: run Auth (Google) sign-in first'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200, or 503/504 when the AI service is down', () => pm.expect(pm.response.code).to.be.oneOf([200, 503, 504]));",
+                  "if (pm.response.code === 200) {",
+                  "  const j = pm.response.json();",
+                  "  pm.test('has session_id, ui, usage', () => { pm.expect(j.session_id).to.be.a('string'); pm.expect(j).to.have.property('ui'); pm.expect(j).to.have.property('usage'); });",
+                  "  pm.collectionVariables.set('buyerSession', j.session_id);",
+                  "  pm.test('ui.type is known', () => pm.expect(['buyer_clarify','deals','market_reference','empty']).to.include(j.ui.type));",
+                  "  pm.test('no phone numbers in the response', () => pm.expect(JSON.stringify(j)).to.not.match(/(\\+?91[\\s-]?)?[6-9]\\d{9}/));",
+                  "  (j.ui.deals || []).forEach(d => pm.test('deal ' + d.listing_id + ' has reasons', () => pm.expect(d.reasons).to.be.an('array').that.is.not.empty));",
+                  "  pm.test('market refs have no listing_id (not buyable)', () => (j.ui.market_refs || []).forEach(m => pm.expect(m).to.not.have.property('listing_id')));",
+                  "  if (j.usage && j.usage.timings_ms) console.log('timings_ms', JSON.stringify(j.usage.timings_ms));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Buyer step — save unknown listing (404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/buyer/step/",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"session_id\": \"{{buyerSession}}\",\n  \"event\": {\"type\": \"save\", \"listing_id\": 999999999}\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('accessToken')) { console.log('no accessToken: run Auth (Google) sign-in first'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Saved listings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/buyer/saved/",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('accessToken')) { console.log('no accessToken: run Auth (Google) sign-in first'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('results + count', () => { const j = pm.response.json(); pm.expect(j.results).to.be.an('array'); pm.expect(j.count).to.eql(j.results.length); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Saved listings — no token (401)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/buyer/saved/",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unsave (204, idempotent)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/buyer/saved/999999999/",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('accessToken')) { console.log('no accessToken: run Auth (Google) sign-in first'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 204', () => pm.response.to.have.status(204));"
                 ]
               }
             }
