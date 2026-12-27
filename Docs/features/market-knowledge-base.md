@@ -47,8 +47,8 @@ flowchart LR
 - **Close match:** exact brand + model (normalised), year ±1 (or age ±12 months), and the same storage when stated. The embedding only ranks near-variants and never widens the search to other models.
 - **Enough:** `KB_MIN_MATCHES` (default **5**) used_asking rows, from ≥ 2 sources, with at least 2 in the same city or state.
 - **Fresh:** `observed_at` ≤ **30 days** ago for research. Rows are **kept 365 days**, then deleted by the cron.
-- **Retry always uses the web** (attempt ≥ 2 skips `kb_lookup`). If the web fails, KB rows are used anyway: path `kb_partial`, low confidence.
-- The proposal has `path: kb | web | kb_partial`. Each source is `{url, title, price, kind, source_name, observed_at}`.
+- **Retry always uses the web** (attempt ≥ 2 skips `kb_lookup`). If the web fails and KB rows exist, the result is `kb` with `confidence: low` and a `missing` entry.
+- The proposal has `research_path: kb | web | mixed` (`mixed` = KB rows plus this turn's web results; ADR 0003 §9.1). Each source is `{url, title, price, kind, source_name, observed_at}`, with `kind` one of `market_used | market_new | listing | web_used | web_new`.
 - The proposal says **which path** was used. Every data point shows its **source link and date**.
 
 ## 5. Checks (for QA)

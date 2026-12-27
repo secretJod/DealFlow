@@ -138,7 +138,7 @@ initial backfill (6 categories)          →  ≈ 300 credits ≈ 1/3 of the 900
 ### 9.2 Latency: KB path vs web path
 | Path | How it's identified | Target (proposed) | Measured p50 / p95 |
 |---|---|---|---|
-| KB ("From our market data") | `proposal.path = kb`, `usage.timings_ms.kb_lookup`, `usage.tavily_credits = 0` | < **3 s** to proposal (ADR 0005) | not measured yet |
-| Web ("Searched the web now") | `proposal.path = web` (`kb_partial` is reported separately) | < 15 s (ADR §8.4) | not measured yet |
+| KB ("From our market data") | `proposal.research_path = kb`, `usage.timings_ms.kb_lookup`, `usage.tavily_credits = 0` | < **3 s** to proposal (ADR 0005) | not measured yet |
+| Web ("Searched the web now") | `proposal.research_path = web` or `mixed` (`mixed` reported as its own row in the results) | < 15 s (ADR §8.4) | not measured yet |
 
 **Method:** the Honda Shine, Mumbai example plus 9 more, run once with an empty KB (web path, which also writes rows), then again (KB path). Report the KB hit rate, the credits saved (web run minus KB run), and p50/p95 for each path.
