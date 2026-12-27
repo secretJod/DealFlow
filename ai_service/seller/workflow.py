@@ -73,6 +73,9 @@ class SellerState(TypedDict, total=False):
     understand_tries: int
     clarify_asked: list[str]
     clarify_turns: int
+    clarify_done: bool                  # seller said "that's all / bas" (ADR 0003 §9 stop rule)
+    unknown_slots: list[str]            # "don't know": never asked again
+    corrected: bool                     # last answer changed a known slot -> "Updated: …"
     agent_failed: bool                  # LLM+rules couldn't read the item: fall back to collect_details
     extra_merged: int                   # extra_details already merged into understood
     queries: list[str]
@@ -407,8 +410,8 @@ def publish(state: SellerState):
 
 
 # --------------------------------------------------------------------------- web-research agent (ADR §8)
-ASK_FREE_TEXT = ("Tell me about it in one message, like you'd tell a friend: what it is, how old, its condition "
-                 "and your city. E.g. \"my bike honda shine 2 years old some scratch mumbai\".")
+ASK_FREE_TEXT = ("Tell me about what you're selling: what it is, how old, its condition and where you are. "
+                 "Any language is fine, e.g. \"Honda Shine hai, 2 saal purani, thode scratches, Mumbai\".")
 NOT_UNDERSTOOD = ("Sorry, I couldn't tell what you're selling. Could you say the item and brand, e.g. "
                   "\"Samsung Galaxy S23 phone, 1 year old, Pune\"?")
 
@@ -445,7 +448,7 @@ def _bare_km(text):
 
 def _apply_understood(state, u):
     fields = {**state.get("fields", {}), **AU.to_fields(u)}
-    for k in ("km", "year", "defects", "accessories", "model"):   # richer ad facts (write_ad)
+    for k in ("km", "year", "defects", "accessories", "model", "has_bill", "warranty_months"):   # richer ad facts
         if u.get(k) not in (None, "", []):
             fields[k] = u[k]
     return {"understood": u, "fields": fields}
@@ -497,39 +500,72 @@ def make_understand_node(agent: Agent):
     return understand
 
 
+def _broker_reply(agent: Agent, u: dict, ask: list[str], corrected: bool) -> tuple[str, dict]:
+    """Acknowledge + ask. Slots are chosen in Python; the LLM may only re-phrase (ADR 0003 §9)."""
+    q, choices = AC.question(ask, u)
+    text = f"{AC.ack(u, corrected)} {q}"
+    if agent.llm_json is not None:
+        try:
+            data, _ = agent.llm_json("broker_turn", {"questions": q, "heard": AU.summary(u)})
+            r = str((data or {}).get("reply") or "").strip()
+            if 10 <= len(r) <= 350 and "?" in r and not T.PHONE_RE.search(r):
+                text = r
+        except Exception:
+            pass
+    return text, choices
+
+
+def needs_clarify(state) -> bool:
+    if state.get("clarify_done") or state.get("clarify_turns", 0) >= AC.MAX_TURNS:
+        return False
+    return bool(AC.next_slots(state.get("understood") or {}, state.get("unknown_slots"), state.get("clarify_asked")))
+
+
 def make_clarify_node(agent: Agent):
     def clarify(state: SellerState):
         u = state.get("understood") or {}
-        ask = AC.missing_critical(u, state.get("clarify_asked"))
-        if not ask:
-            return {"clarify_turns": state.get("clarify_turns", 0) + 1}
-        q, choices = AC.question(ask, u)
-        ev = interrupt({"node": "clarify", "reply": _prefix(state, f"Here's what I understood: {AU.summary(u)}. {q}"),
-                        "ui": {"type": "clarify", "fields": ask, "choices": choices}, "actions": []})
+        unknown = list(state.get("unknown_slots") or [])
+        ask = AC.next_slots(u, unknown, state.get("clarify_asked"))
+        if not ask or not needs_clarify(state):
+            return {"clarify_done": True}
+        reply, choices = _broker_reply(agent, u, ask, bool(state.get("corrected")))
+        ack = AC.ack(u, bool(state.get("corrected")))
+        ev = interrupt({"node": "clarify", "reply": _prefix(state, reply),
+                        "ui": {"type": "clarify", "ack": ack, "fields": ask, "choices": choices}, "actions": []})
         upd = _flag_update(state, ev)
         if upd:
             return upd
         if ev.get("type") == "edit_understood":
             return _edit_understood(state, ev)
-        asked = list(dict.fromkeys(list(state.get("clarify_asked") or []) + ask))
+        asked = list(state.get("clarify_asked") or []) + ask   # repeats count asks (AC.MAX_ASKS)
         turns = state.get("clarify_turns", 0) + 1
-        if ev.get("type") == "skip":
-            return {"clarify_asked": asked, "clarify_turns": turns, "notice": ""}
+        if ev.get("type") == "skip":   # "don't know": that field, or every field asked this turn
+            f = ev.get("field")
+            gone = [f] if isinstance(f, str) and f in ask else ask
+            return {"clarify_asked": asked, "clarify_turns": turns, "notice": "", "corrected": False,
+                    "unknown_slots": list(dict.fromkeys(unknown + gone))}
         text = T._clean(ev.get("text"))
         if ev.get("type") not in ("answer", "message") or not text:
             return {}
         if T.PHONE_RE.search(text):
             return {"notice": "Please don't type phone numbers in chat."}
         start = time.monotonic()
-        new, _ = AU.understand(text, u, agent.llm_json)
+        new, _ = AU.understand(text, u, agent.llm_json, correction=True)
         if "km" in ask and not new.get("km") and _bare_km(text):
             new["km"] = _bare_km(text)
-        if "model" in ask and not new.get("model"):
+        if "model" in ask and not new.get("model") and not AC.DONT_KNOW_RE.search(text) \
+                and not AC.STOP_RE.search(text):
             # a short bare answer ("Shine") is the model; longer text without one stays unknown
             words = [w for w in text.split() if not any(c.isdigit() for c in w)]
             if 0 < len(words) <= 3:
                 new["model"] = " ".join(words).title()[:40]
+        unknown += AC.dont_know_fields(text, ask, new)
+        corrected = any(u.get(k) not in (None, "", []) and new.get(k) != u.get(k)
+                        for k in ("model", "year", "age_months", "km", "condition", "city", "storage"))
         return {**_apply_understood(state, new), "clarify_asked": asked, "clarify_turns": turns, "notice": "",
+                "unknown_slots": list(dict.fromkeys(unknown)), "corrected": corrected,
+                "clarify_done": AC.is_stop(text, any(new.get(k) not in (None, "", []) and new.get(k) != u.get(k)
+                                                     for k in new)),
                 "timings_ms": _timed(state, "clarify_understand", start)}
     return clarify
 
@@ -680,15 +716,13 @@ def route_understand(state) -> str:
         return "collect_details"
     if not state.get("free_text"):
         return "understand"
-    if state.get("clarify_turns", 0) < 1 and AC.missing_critical(state.get("understood") or {}, state.get("clarify_asked")):
+    if needs_clarify(state):
         return "clarify"
     return "agent_research"
 
 
 def route_clarify(state) -> str:
-    if state.get("clarify_turns", 0) >= 1 or not AC.missing_critical(state.get("understood") or {}, state.get("clarify_asked")):
-        return "agent_research"
-    return "clarify"
+    return "clarify" if needs_clarify(state) else "agent_research"
 
 
 def route_agent_research(state) -> str:

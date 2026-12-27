@@ -79,7 +79,8 @@ class DraftSerializer(SellerFieldsMixin, serializers.ModelSerializer):
 
 
 UNDERSTOOD_KEYS = ("category", "brand", "model", "variant", "year", "age_months", "km", "usage",
-                   "condition", "defects", "city", "accessories", "storage", "notes")
+                   "condition", "defects", "city", "accessories", "storage", "notes",
+                   "has_bill", "warranty_months", "reason_for_selling", "expected_price")  # broker slots (ADR 0003 §9)
 UNDERSTOOD_MAX = 120
 # `confidence` ({field: 0-1}) is dropped on purpose: it's graph-internal (decides what clarify asks)
 # and stays in agent_state; the draft column holds only seller-facing details.
