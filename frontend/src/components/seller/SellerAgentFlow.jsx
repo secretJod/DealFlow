@@ -452,12 +452,15 @@ function ContactForm({ onSave }) {
   );
 }
 
+const isPrice = (v) => v != null && v !== "" && Number.isFinite(Number(v)) && Number(v) > 0;
+
 function Proposal({ ui, onChoice }) {
+  const hasPrice = isPrice(ui.suggested);
   return (
     <div className="overflow-hidden rounded-2xl border border-brand-200 bg-surface shadow-card dark:border-brand-800" aria-label="Price proposal">
       <div className="flex items-center justify-between bg-brand-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-brand-700 dark:bg-brand-900/30 dark:text-brand-300">
         <span className="flex items-center gap-1"><Icon name="sparkles" size={14} /> Price suggestion</span>
-        <Badge tone={ui.confidence === "high" ? "success" : "brand"}>{ui.confidence} confidence</Badge>
+        {hasPrice && ui.confidence && ui.confidence !== "none" && <Badge tone={ui.confidence === "high" ? "success" : "brand"}>{ui.confidence} confidence</Badge>}
       </div>
       {PATH_BADGE[pathOf(ui)] && (
         <p className="flex items-center gap-1 border-b border-border px-4 py-1.5 text-xs text-muted" data-research-path={pathOf(ui)}>
@@ -465,9 +468,17 @@ function Proposal({ ui, onChoice }) {
         </p>
       )}
       <div className="p-4">
-        <p className="text-xs text-muted">Suggested price</p>
-        <p className="text-3xl font-extrabold text-fg">{formatPrice(ui.suggested)}</p>
-        <p className="mt-1 text-sm text-muted">Fair range: <strong className="text-fg">{formatPrice(ui.low)} – {formatPrice(ui.high)}</strong></p>
+        {hasPrice ? (
+          <>
+            <p className="text-xs text-muted">Suggested price</p>
+            <p className="text-3xl font-extrabold text-fg">{formatPrice(ui.suggested)}</p>
+            {isPrice(ui.low) && isPrice(ui.high) && (
+              <p className="mt-1 text-sm text-muted">Fair range: <strong className="text-fg">{formatPrice(ui.low)} – {formatPrice(ui.high)}</strong></p>
+            )}
+          </>
+        ) : (
+          <p className="text-base font-semibold text-fg" data-no-price>I couldn't find enough prices to suggest one yet.</p>
+        )}
         {ui.reasons?.length > 0 && (
           <>
             <h4 className="mt-4 text-sm font-semibold text-fg">Why this price</h4>
@@ -508,7 +519,7 @@ function Proposal({ ui, onChoice }) {
           </>
         )}
         {!ui.sources?.length && (
-          <p className="mt-4 text-xs text-muted">No comparable prices were found, so this is a rough estimate. Set your own price or retry with more details.</p>
+          <p className="mt-4 text-xs text-muted">{hasPrice ? "No comparable prices were found, so this is a rough estimate." : "No comparable prices were found."} Set your own price or retry with more details.</p>
         )}
         <div className="mt-4 flex flex-wrap gap-2">
           {(ui.options || []).map((o) => (
