@@ -36,7 +36,7 @@ None of Phase 1 is on `main` yet: `main` still sends the whole inventory to the 
 | | Migrations run on deploy | ❌ | No release step. Render `preDeployCommand: python manage.py migrate --noinput` (+ `collectstatic`) | DevOps |
 | | pgvector on Neon | ❌ verify | `CREATE EXTENSION vector` is in migration 0003; confirm on the prod branch: `SELECT extversion FROM pg_extension WHERE extname='vector'` | DevOps |
 | | Embeddings backfilled | ❌ | After #64: `python manage.py embed_listings` on prod, or search/RAG returns nothing | DevOps |
-| | Seed data | ⚠️ | #61 seeds ~200 demo listings. Client decides: demo data in prod, yes or no? | Client |
+| | Seed data | ✅ decided | Client 2026-12-27: no dummy data. Seed command and fixtures removed; real prices go to `market_price` (Docs/features/market-knowledge-base.md) | Backend |
 | | Backups / PITR | ❌ verify | Neon PITR window (free = 24 h; Launch = 7 d). Take a named branch snapshot `pre-launch-2026-12-15` before the first migrate. Restore drill: create a branch from the timestamp and run a smoke test | DevOps |
 | 🔴 B6 | Media storage | 🟡 PR #93 | **Django 6.0 removed `DEFAULT_FILE_STORAGE`/`STATICFILES_STORAGE`**, so both settings are silently ignored. Uploads go to local disk (wiped on every Render deploy) and WhiteNoise doesn't compress or hash files. Replace them with the `STORAGES = {"default": cloudinary…, "staticfiles": whitenoise…}` dict | Backend-Dev |
 | | DB connections | ✅ | `conn_max_age=600`, `conn_health_checks=True`. Use the Neon **pooled** URL (`-pooler`) | DevOps |

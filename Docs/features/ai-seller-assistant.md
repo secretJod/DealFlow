@@ -74,9 +74,11 @@ The response carries `ad_text {ai_title, ai_description, text_source, publish_ti
 ```mermaid
 stateDiagram-v2
     [*] --> Understand: free text ("Help me sell")
-    Understand --> Clarify: price-critical field missing
-    Understand --> PlanQueries: nothing critical missing
-    Clarify --> Understand: seller answers (≤ 2 questions total)
+    Understand --> Clarify: an important slot is missing (1–2 questions)
+    Clarify --> Understand: seller answers / corrects / "don't know" (≤ ~4 turns)
+    Understand --> KBLookup: enough for a price → "Here's what I understood"
+    KBLookup --> Combine: ≥ N fresh matches ("From our market data")
+    KBLookup --> PlanQueries: not enough → web ("Searched the web now")
     PlanQueries --> WebResearch: 2–4 queries (+ 1 new-price query)
     WebResearch --> ExtractPrices: page text (Tavily advanced + raw content / extract)
     ExtractPrices --> Combine: used prices + new-price reference, outliers removed
@@ -93,9 +95,10 @@ stateDiagram-v2
 
 | Node | Type | What it does | Rules |
 |---|---|---|---|
-| `understand` | LLM, JSON schema | Extracts `category, brand, model, variant, year/age, km/usage, condition, defects[], city, accessories[]` from any phrasing (Hinglish, typos). For example, "some scratch" becomes condition=good, defects=[cosmetic scratches]. | Stored in draft state and shown as an editable **"Here's what I understood"** card. Missing values are `null`, never guessed. |
-| `clarify` | interrupt | Asks **at most 2 questions in 1 turn**, only for null fields in `CRITICAL`: vehicle → model, km; phone → model, storage; laptop/other → model. Answers go back through `understand` (merge-only). The seller can skip. | Never asks for something the seller already said. Skipped when nothing critical is missing. |
+| `understand` | LLM, JSON schema, **every message** | Talks like a **broker**. It opens with "Tell me about what you're selling", and the seller answers in free text, in any order or length, in Hinglish or mixed language ("Honda Shine hai, 2 saal purani, thode scratches, Mumbai"). A structured slot state is filled from **every** message: `category, brand, model, year/age, condition + defects, km/storage/specs, accessories/bill/warranty, city, reason, expected price`. | Acknowledges what it heard ("Got it, a 2-year-old Honda in Mumbai with minor scratches"). Handles **corrections** ("actually it's 3 years" overwrites the slot) and **"don't know"** (the slot is skipped and confidence goes down). Missing values are `null`, never guessed. |
+| `clarify` | interrupt, conversational | Follow-ups like a broker: **1–2 at a time**, only for slots that are missing **and** matter for the price or the ad. Price-critical slots come first (vehicle → model, km; phone → model, storage; other → model). | Never re-asks a known fact. Stops when there's enough for a good price, **at most about 4 follow-up turns**. It then shows the editable **"Here's what I understood"** card. |
 | `plan_queries` | LLM | 2–4 specific queries, e.g. "Honda Shine 2023 used price Mumbai", plus **one new-price query** for depreciation | Uses `include_domains` for Indian marketplaces/reviews when the category fits (OLX, BikeDekho, BikeWale, CarDekho, Cashify, Quikr). A retry **must** produce different or broader queries. |
+| `kb_lookup` | Postgres + pgvector | **Knowledge base first:** looks for ≥ N **fresh** (≤ 30 days) close matches in [`market_price`](market-knowledge-base.md) (same brand + model, similar age and condition, same city or state) | If found, the proposal uses them and says **"From our market data"**, at 0 Tavily credits. If not, the agent goes to `plan_queries` → `web_research`. |
 | `web_research` | Tavily | `search_depth="advanced"` + `include_raw_content` (or `/extract` on the top 3–5 URLs). This is the "crawl". Queries run **in parallel**. | 24 h cache per query. Monthly budget guard (`SEARCH_MONTHLY_LIMIT` (900 credits)). The Help path **always** searches the web (no `enough_comparables` skip). |
 | `extract_prices` | LLM | Pulls concrete prices from the page text, each with URL, title and any stated year/km/condition | New / on-road prices are **not** in the used set; they're used only as the depreciation reference. A price is accepted only if the number literally appears in the page text (anti-hallucination). Outliers: outside 1.5×IQR (≥ 4 points), or outside 0.4×–2.5× the median. |
 | `combine` | Python, no LLM | Merges web prices with **published, exact-match** DealFlow listings and adjusts for age, condition (like_new 1.0 · good 0.92 · fair 0.82 · poor 0.6), km band and city | low/suggested/high = P25/median/P75. Confidence: high ≥ 5 points from 2+ sources, medium 3–4, low < 3 |
@@ -103,7 +106,11 @@ stateDiagram-v2
 
 **Retry rules:** the 3 tries per draft are unchanged. Django enforces the cap (`429` from `/research-attempts/`) and the graph checks it again. Each retry re-runs `plan_queries` with different or broader queries, so it never returns the same result set.
 
-**Ad writer:** `write_ad` gets the **full understood details** (model, age, km, condition, defects, accessories, city), not just the title, so the description is rich. The no-new-facts rule (§2.1) still applies, checked against those details.
+**Path shown and flywheel:** the proposal shows **"From our market data"** or **"Searched the web now"**, plus a source link and a date for every data point. Every web result is also written to `market_price`. DealFlow's own listings count only if they're **published and an exact match**.
+
+**After the proposal:** photos/contact → `write_ad` → preview → publish.
+
+**Ad writer:** `write_ad` gets the **full understood slots** (model, age, km, condition, defects, accessories, city), not just the title, so the description is rich. The no-new-facts rule (§2.1) still applies, checked against those details.
 
 **Privacy:** only product details go to Groq and Tavily. Contact numbers, names and emails never do (§4.3).
 
@@ -164,7 +171,9 @@ Exact request and response bodies get documented in `Docs/api/README.md` and the
 - [ ] Approve → price is pre-filled → write_ad → preview → publish.
 
 **Research-agent cases** (client requirement 2026-12-27):
-- [ ] The bike example ("my bike honda 2 years old some scratch mumbai") → understood card shows Bike/Honda/~2 yrs/good + scratches/Mumbai → asks **only** model + km → proposal with ≥ 1 **web** source link (live Tavily key).
+- [ ] The bike example ("my bike honda 2 years old some scratch mumbai") → understood card shows Bike/Honda/~2 yrs/good + scratches/Mumbai → asks only what's missing and matters (model, km) → proposal with ≥ 1 **web** source link (live Tavily key).
+- [ ] Broker conversation: the Hinglish bike example; details given out of order; a correction ("actually it's 3 years") updates the card; a "don't know" is skipped and lowers confidence. ≤ ~4 follow-up turns, and no known fact is re-asked.
+- [ ] KB path vs web path: see [market-knowledge-base.md §5](market-knowledge-base.md#5-checks-for-qa).
 - [ ] 10 free-text inputs (bike, phone, laptop, sofa; Hinglish/typos) are extracted correctly. Nothing already said is asked again. At most 2 questions.
 - [ ] Proposal has low–suggested–high, confidence, 3–5 reasons that mention the seller's details, and clickable sources. Thin data → it names what's missing.
 - [ ] New/on-road prices aren't in the used set. Outliers are dropped (mocked Tavily test).

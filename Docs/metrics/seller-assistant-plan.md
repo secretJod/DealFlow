@@ -30,8 +30,8 @@ Every research result includes the `usage` block defined in [ADR 0003 §5](../ad
 The step response nests the Estimate fields under `usage.research`. All of them also go into a `seller_step rid=… usage=…` log line, so production can be measured without a client.
 
 ## 3. Test set
-- **Inventory:** real published listings only (dummy seed data removed in #184) plus the embedding backfill (#17).
-- **Queries:** 30 fixed seller descriptions in `Docs/metrics/scripts/seller_queries.json`, 3–4 per category (phones, laptops, bikes, scooters, furniture, appliances, books, fashion), each with a **reference price**. 15 are taken from seeded listings, where the generator's price is the reference. 15 are new, with the reference set by hand from published new or used prices and recorded with its source and date.
+- **Inventory:** no dummy data (client decision 2026-12-27; `seed_listings` is removed). Measurements run against the real `market_price` knowledge base after the backfill (§9), plus whatever real published listings exist.
+- **Queries:** 30 fixed seller descriptions in `Docs/metrics/scripts/seller_queries.json`, 3–4 per category (phones, laptops, bikes, scooters, furniture, appliances, books, fashion), each with a **reference price**. All 30 have a reference price set by hand from published new or used prices and recorded with its source and date.
 - Every run uses the same 30 descriptions, so phases can be compared.
 
 ## 4. Metrics and targets
@@ -66,7 +66,8 @@ proposals_per_month_free    = SEARCH_MONTHLY_LIMIT (900) ÷ mean(tavily_credits_
 ## 6. How to run (once the endpoints exist)
 ```bash
 # Stack: scripts/dev.sh (#56) or docker compose, with GROQ_API_KEY and TAVILY_API_KEY exported (SEARCH_PROVIDER=tavily)
-cd backend && python manage.py backfill_embeddings && cd ..
+cd backend && python manage.py ingest_market_prices --category bikes phones   # real data, see §9 for its credit cost
+cd ..
 # 1. Latency + usage: sequential, so web/LLM rate limits don't skew p95
 k6 run -e BASE_URL=http://127.0.0.1:8000 -e TOKEN=$JWT -e ITER=30 \
   Docs/metrics/scripts/seller_research.js --summary-export=seller-summary.json
@@ -119,3 +120,25 @@ This is about **5–9× the old basic-depth plan** (≤ 2 credits per proposal, 
 1. Unit/fixture: `pytest ai_service/seller/agent` (the mocked Tavily + Groq fixtures from ADR §8.6) proves `timings_ms` is present on every turn. It costs 0 credits.
 2. Live: the bike example plus 9 more of the free-text cases (bike, phone, laptop, sofa; Hinglish/typos), **once each, sequentially, cold cache**, then the same 10 again **warm** (all cache hits, so it should be ≈ 0 credits). A script (`seller_agent_eval.py`, added once the endpoint merges) reads `usage.timings_ms` and `usage.tavily_credits` from each turn and writes `Docs/metrics/seller-agent-results.md`.
 3. Budget for one live run: 10 cold proposals × ≤ 9 = **≤ 90 credits** (10% of the 900 month). Record `/api/internal/search-usage/` `used` before and after.
+
+## 9. Knowledge base vs web, and backfill credits
+> Status: **plan**, issue #183. Design: [market-knowledge-base.md](../features/market-knowledge-base.md). Nothing measured yet.
+
+### 9.1 Backfill credits (`ingest_market_prices`)
+```
+credits_per_category = queries × 2 (advanced) + ceil(urls_extracted / 5) × 1 (/extract)
+example: 20 queries + 60 URLs extracted  →  40 + 12 = 52 credits
+initial backfill (6 categories)          →  ≈ 300 credits ≈ 1/3 of the 900-credit month
+```
+- **Hard cap (ADR 0005):** `ingest_market_prices --max-credits` defaults to **300 per month**, so live research always keeps ≥ 600. The run log reports rows added, updated and dropped, credits used, and duration.
+- Backfill credits count against the **same** `SEARCH_MONTHLY_LIMIT` as live research. The real numbers come from the command's own summary (it should print credits used per category) and from `/api/internal/search-usage/` before and after.
+- Run the backfill **one category at a time** and record each one in `Docs/metrics/market-kb-results.md`: rows inserted, duplicates skipped, outliers dropped, rows rejected for PII, credits.
+- The scheduled refresh's monthly credits = (refresh queries per run × 2 + extract) × runs per month, recorded the same way.
+
+### 9.2 Latency: KB path vs web path
+| Path | How it's identified | Target (proposed) | Measured p50 / p95 |
+|---|---|---|---|
+| KB ("From our market data") | `proposal.research_path = kb`, `usage.timings_ms.kb_lookup`, `usage.tavily_credits = 0` | < **3 s** to proposal (ADR 0005) | not measured yet |
+| Web ("Searched the web now") | `proposal.research_path = web` or `mixed` (`mixed` reported as its own row in the results) | < 15 s (ADR §8.4) | not measured yet |
+
+**Method:** the Honda Shine, Mumbai example plus 9 more, run once with an empty KB (web path, which also writes rows), then again (KB path). Report the KB hit rate, the credits saved (web run minus KB run), and p50/p95 for each path.
