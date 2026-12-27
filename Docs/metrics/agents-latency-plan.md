@@ -18,8 +18,8 @@
 |---|---|---|
 | `moderation` | ≤ 300 ms (rules ≤ 20 ms; the LLM check runs only when a rule flags the message) | not measured yet |
 | `intake` | ≤ 1.5 s per turn | not measured yet |
-| `listing_search` | ≤ 400 ms | not measured yet |
-| `pricing` (KB) | ≤ 1 s per batch | not measured yet |
+| `listing_search` | ≤ 400 ms | first data point: max **61 ms** ¹ |
+| `pricing` (KB) | ≤ 1 s per batch | first data point: max **18 ms** ¹ |
 | `deal_ranker` | < 50 ms | not measured yet |
 | `research` | seller: web_research ≤ 8 s (ADR 0003 §8.4) | not measured yet |
 | `ad_writer` | proposed p95 ≤ 4 s (seller plan) | not measured yet |
@@ -27,6 +27,8 @@
 | **Buyer turn total, with a web reference** | **≤ 12 s** | not measured yet |
 | Seller proposal total | < 15 s web · < 3 s KB (unchanged) | not measured yet |
 | Overhead (proxy + checkpointer + supervisor) | track | not measured yet |
+
+¹ **Provisional, not a benchmark.** These are the maximum `usage.timings_ms` values seen in Frontend's live run on 2026-12-27, local, against a **throwaway DB with very few listings** (release/1.0 @ ef5f6b0), as relayed by the Architect. There's no p50/p95 and no realistic inventory size. They get replaced by the §4 run.
 
 ## 3. Test set
 - **Buyer:** 10 scripted conversations (bike, phone, laptop, sofa, TV; Hinglish, typos, a correction, a "don't know"), each with 1 refine ("cheaper" / "only Mumbai"). They run against real published listings plus the `market_price` KB. **No dummy data.** If the inventory is too small for a category, that's recorded as an empty-state case, not padded.
