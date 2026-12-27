@@ -1,0 +1,82 @@
+# Names of popular models to search for during the market-price backfill
+# (ADR 0005 §3). This is a SEARCH LIST, not price data: every price in
+# market_price comes from a public page read through Tavily.
+bikes:
+  category: Vehicles
+  models:
+    - [Honda, Shine]
+    - [Honda, Activa]
+    - [Honda, Unicorn]
+    - [Hero, Splendor Plus]
+    - [Hero, HF Deluxe]
+    - [Hero, Glamour]
+    - [Bajaj, Pulsar 150]
+    - [Bajaj, Platina]
+    - [TVS, Apache RTR 160]
+    - [TVS, Jupiter]
+    - [TVS, Raider]
+    - [Royal Enfield, Classic 350]
+    - [Royal Enfield, Bullet 350]
+    - [Yamaha, FZ]
+    - [Yamaha, R15]
+    - [Suzuki, Access 125]
+cars:
+  category: Vehicles
+  models:
+    - [Maruti Suzuki, Swift]
+    - [Maruti Suzuki, Baleno]
+    - [Maruti Suzuki, Wagon R]
+    - [Maruti Suzuki, Alto]
+    - [Maruti Suzuki, Dzire]
+    - [Hyundai, i20]
+    - [Hyundai, Creta]
+    - [Hyundai, Grand i10]
+    - [Tata, Nexon]
+    - [Tata, Tiago]
+    - [Honda, City]
+    - [Mahindra, XUV500]
+    - [Toyota, Innova]
+    - [Kia, Seltos]
+phones:
+  category: Mobiles
+  models:
+    - [Apple, iPhone 12]
+    - [Apple, iPhone 13]
+    - [Apple, iPhone 14]
+    - [Apple, iPhone 15]
+    - [Samsung, Galaxy S21]
+    - [Samsung, Galaxy S23]
+    - [Samsung, Galaxy M34]
+    - [OnePlus, Nord CE 3]
+    - [OnePlus, 11]
+    - [Xiaomi, Redmi Note 12]
+    - [Realme, Narzo 60]
+    - [Vivo, V27]
+    - [Google, Pixel 7]
+laptops:
+  category: Electronics
+  models:
+    - [Apple, MacBook Air M1]
+    - [Apple, MacBook Air M2]
+    - [Dell, Inspiron 15]
+    - [HP, Pavilion 15]
+    - [Lenovo, IdeaPad Slim 3]
+    - [Lenovo, ThinkPad E14]
+    - [Asus, VivoBook 15]
+    - [Acer, Aspire 7]
+tvs:
+  category: Electronics
+  models:
+    - [Samsung, Crystal 4K 43]
+    - [LG, 43 inch 4K Smart TV]
+    - [Sony, Bravia 43]
+    - [Xiaomi, Mi TV 5X]
+    - [OnePlus, TV Y1S]
+furniture:
+  category: Furniture
+  models:
+    - [Wakefit, Sofa]
+    - [Urban Ladder, Sofa]
+    - [Godrej Interio, Wardrobe]
+    - [IKEA, Study Table]
+    - [Nilkamal, Dining Table]
