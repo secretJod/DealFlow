@@ -559,13 +559,13 @@ def make_clarify_node(agent: Agent):
             words = [w for w in text.split() if not any(c.isdigit() for c in w)]
             if 0 < len(words) <= 3:
                 new["model"] = " ".join(words).title()[:40]
-        if AC.DONT_KNOW_RE.search(text):
-            unknown += [f for f in ask if new.get(f) in (None, "", [])]
+        unknown += AC.dont_know_fields(text, ask, new)
         corrected = any(u.get(k) not in (None, "", []) and new.get(k) != u.get(k)
                         for k in ("model", "year", "age_months", "km", "condition", "city", "storage"))
         return {**_apply_understood(state, new), "clarify_asked": asked, "clarify_turns": turns, "notice": "",
                 "unknown_slots": list(dict.fromkeys(unknown)), "corrected": corrected,
-                "clarify_done": bool(AC.STOP_RE.search(text)),
+                "clarify_done": AC.is_stop(text, any(new.get(k) not in (None, "", []) and new.get(k) != u.get(k)
+                                                     for k in new)),
                 "timings_ms": _timed(state, "clarify_understand", start)}
     return clarify
 

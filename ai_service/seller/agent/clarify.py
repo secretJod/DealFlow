@@ -19,7 +19,8 @@ AD_VALUE = {"Mobiles": ["has_bill", "warranty_months", "accessories"],
             "Electronics": ["has_bill", "warranty_months", "accessories"],
             "Vehicles": ["accessories"]}
 DEFAULT_AD_VALUE = ["accessories"]
-STOP_RE = re.compile(r"\b(that'?s all|thats it|that'?s it|bas|bass|enough|nothing else|bas itna|itna hi|done)\b", re.I)
+STOP_RE = re.compile(r"\b(that'?s all|thats it|that'?s it|bas|bass|nothing else|bas itna|itna hi)\b", re.I)
+STOP_MAX_WORDS = 4
 DONT_KNOW_RE = re.compile(r"don'?t know|dont know|not sure|no idea|idk|pata nahi|pata nhi|pta nahi|maloom nahi|"
                           r"malum nahi|yaad nahi|nahi pata", re.I)
 
@@ -34,6 +35,28 @@ def missing_critical(u: dict, asked: list[str] | None = None) -> list[str]:
     if u.get("category") == "Furniture":      # furniture rarely has a "model"; brand/type is enough
         out = [f for f in out if f != "model"] if (u.get("brand") or u.get("variant")) else out
     return out[:MAX_PER_TURN]
+
+
+FIELD_WORDS = {"km": r"\bkm|kilomet|chali|odometer", "storage": r"storage|\bgb\b|memory", "model": r"model",
+               "has_bill": r"\bbill|invoice", "warranty_months": r"warrant|guarantee",
+               "accessories": r"box|charger|accessor|papers|helmet"}
+
+
+def dont_know_fields(text: str, asked: list[str], answered: dict) -> list[str]:
+    """'km pata nahi' -> only km; a bare 'pata nahi' -> every unanswered field asked this turn."""
+    if not DONT_KNOW_RE.search(text or ""):
+        return []
+    open_ = [f for f in asked if answered.get(f) in (None, "", [])]
+    named = [f for f in open_ if re.search(FIELD_WORDS.get(f, re.escape(f)), text, re.I)]
+    return named or open_
+
+
+def is_stop(text: str, filled_new: bool) -> bool:
+    """"bas" usually means "just/only" in Hinglish ("bas 2 saal purani hai"): a stop only when the
+    message is basically the phrase (≤ 4 words) or it added no new details."""
+    if not STOP_RE.search(text or ""):
+        return False
+    return len(text.split()) <= STOP_MAX_WORDS or not filled_new
 
 
 def _empty(u, f):

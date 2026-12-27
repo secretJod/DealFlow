@@ -105,3 +105,24 @@ def test_llm_only_phrases_and_bad_phrasing_falls_back():
     r = start(gr, 9, "Honda Shine hai, 2 saal purani, Mumbai")
     assert r["reply"].endswith("Kitne km chali hai?") and r["ui"]["fields"] == ["km", "accessories"]
     assert "broker_turn" in calls
+
+
+def test_bas_as_just_only_does_not_stop():
+    gr = g()
+    start(gr, 10, "selling a Honda bike in Mumbai")
+    r = step(gr, 10, {"type": "answer", "text": "Shine hai, bas 2 saal purani hai, servicing done"})
+    assert r["understood"]["age_months"] == 24 and r["state"].get("clarify_done") is False
+    assert r["state"]["node"] == "clarify" and r["ui"]["fields"][0] == "km"
+
+
+def test_stop_phrase_alone_or_with_nothing_new_stops():
+    assert AC.is_stop("bas", True) and AC.is_stop("that's all thanks", True)
+    assert AC.is_stop("bas yahi hai mere paas aur kuch nahi bhai", False)
+    assert not AC.is_stop("bas 2 saal purani hai mumbai mein", True)
+    assert not AC.is_stop("servicing done, enough mileage", False)
+
+
+def test_dont_know_named_field_only():
+    assert AC.dont_know_fields("km pata nahi", ["km", "accessories"], {}) == ["km"]
+    assert AC.dont_know_fields("pata nahi", ["km", "accessories"], {}) == ["km", "accessories"]
+    assert AC.dont_know_fields("box hai, km pata nahi", ["km", "accessories"], {"accessories": ["box"]}) == ["km"]
