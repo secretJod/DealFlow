@@ -271,3 +271,16 @@ Architect: this design, review of every PR. Backend: `ai_service/seller/web.py` 
 * `node` values: `understand` (free-text box; event `{type:"answer", text}`), `clarify` (`ui:{type:"clarify", fields:[…], choices:{field:[…]}}`; event `{type:"answer", text}` or `{type:"skip"}`), then `decide`.
 * Proposal: `ui:{type:"price_proposal", low, suggested, high, currency:"INR", confidence, reasons[], sources[{url,title,price,kind}], missing[], options[], attempts_left}`. `snapshot_response` mirrors it (minus `type`) to top-level `proposal`, as today for `type:"proposal"`. The UI reads `step.proposal`.
 * `edit_understood` is accepted at `clarify` and `decide`; at `decide` it triggers a fresh research run only when a CRITICAL field changes (does not spend an attempt until the new estimate differs).
+
+## 9. Amendment 2026-12-27 (b): broker-style conversation in `understand` + `clarify`
+
+**Status:** accepted (client: "take the details like a broker does, in natural language"). The help path has no fixed question list; `collect_details` remains only as the LLM-down fallback.
+
+* **Slots** (`state.understood`, superset of §8.2): category, brand, model, variant, year/age_months, condition, defects[], km, storage/specs, accessories[], has_bill, warranty_months, city, reason_for_selling, expected_price. Each slot keeps `{value, confidence, source_turn}` internally; `"unknown"` marks a slot the seller said they don't know.
+* **Opening:** one natural prompt, "Tell me about what you're selling: what it is, how old, its condition and where you are." Any language mix is accepted (Hinglish, typos).
+* **Every seller message** → `understand` (Groq JSON, merge mode): fill or overwrite slots. **Corrections win** ("actually it's 3 years" overwrites age; the newest turn has priority). "Don't know / pata nahi" → slot = unknown, never asked again, confidence lowered.
+* **Broker turn** (`clarify`, interrupt): the reply = acknowledgement of what was heard ("Got it, a 2-year-old Honda in Mumbai with minor scratches.") + at most 2 questions, chosen by **price impact**: CRITICAL fields first (§8.3.2), then ad-value fields (accessories, bill, warranty, reason). Never a known or unknown slot. The LLM phrases the turn; the *choice* of slots is deterministic Python (testable).
+* **Stop rule:** stop when every CRITICAL slot is filled or unknown, **or** after 4 follow-up turns, **or** when the seller says "that's all / bas". Then the editable "Here's what I understood" card → research → proposal → photos/contact → write_ad → preview → publish (unchanged).
+* The ad writer receives all filled slots (no unknowns, no expected_price, no reason unless the seller wants it in the ad).
+* The response keeps the §8.7 contract: `ui:{type:"clarify", fields, choices, ack}`, with `understood` top-level.
+* **Tests (QA + unit):** Hinglish "Honda Shine hai, 2 saal purani, thode scratches, Mumbai"; out-of-order details across 3 messages; a correction; a "don't know"; the turn cap of 4; never re-asking a known slot.
