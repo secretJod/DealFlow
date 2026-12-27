@@ -78,3 +78,6 @@ The seller describes the item in one free-text message (e.g. "my bike honda 2 ye
 - No dummy/seed listings anywhere (dev, preview, prod).
 - Knowledge base `market_price` of real public price points (OLX, BikeDekho, CarDekho, Cashify, Quikr…) collected via Tavily search+extract; no personal data; sources and dates kept.
 - Seller research: knowledge base first when fresh close matches exist, otherwise live web (Tavily); every web result is saved back to the knowledge base.
+
+## Change: Help me sell = broker-style conversation (set 2026-12-27)
+- The AI collects details like a broker, in natural language (any order, Hinglish OK), asks only missing price-relevant follow-ups, handles corrections, and confirms with an editable "Here's what I understood" card before research.
