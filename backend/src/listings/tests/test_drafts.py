@@ -462,3 +462,49 @@ class SyncResearchAttemptsTests(DraftBase):
         d = Listing.objects.get(pk=draft_id)
         self.assertEqual(d.age_months, 14)
         self.assertEqual(d.agent_state["fields"]["variant"], "128GB")
+
+
+class ConditionLabelTests(DraftBase):
+    """Client-found bug: the UI sent display labels ("Like new", "For parts") and publish failed."""
+
+    UI_CHIPS = {"New": "new", "Like new": "like_new", "Good": "good", "Fair": "fair", "For parts": "poor"}
+
+    def test_every_ui_chip_label_publishes(self):
+        for label, stored in self.UI_CHIPS.items():
+            draft_id = self.new_draft()
+            self.complete(draft_id)
+            r = self.client.patch(f"/api/listings/drafts/{draft_id}/", {"condition": label}, format="json")
+            self.assertEqual(r.status_code, 200, (label, r.data))
+            self.assertEqual(r.data["condition"], stored)
+            pub = self.client.post(f"/api/listings/drafts/{draft_id}/publish/")
+            self.assertEqual(pub.status_code, 200, (label, pub.data))
+            self.assertEqual(Listing.objects.get(pk=draft_id).condition, stored)
+
+    def test_values_and_case_variants_accepted(self):
+        draft_id = self.new_draft()
+        for sent, stored in [("like_new", "like_new"), ("LIKE NEW", "like_new"), ("like-new", "like_new"),
+                             (" Good ", "good"), ("POOR", "poor"), ("for_parts", "poor")]:
+            r = self.client.patch(f"/api/listings/drafts/{draft_id}/", {"condition": sent}, format="json")
+            self.assertEqual((r.status_code, r.data.get("condition")), (200, stored), sent)
+
+    def test_unknown_condition_gets_a_clear_field_error(self):
+        draft_id = self.new_draft()
+        r = self.client.patch(f"/api/listings/drafts/{draft_id}/", {"condition": "mint-ish"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        msg = str(r.data["condition"][0])
+        self.assertIn("not a valid condition", msg)
+        self.assertIn("like_new", msg)
+
+    def test_blank_condition_still_allowed_on_a_draft(self):
+        draft_id = self.new_draft()
+        r = self.client.patch(f"/api/listings/drafts/{draft_id}/", {"condition": ""}, format="json")
+        self.assertEqual(r.status_code, 200)
+
+    @mock.patch.dict(os.environ, {"FLASK_AI_URL": "http://ai:5001", "INTERNAL_API_TOKEN": "tok"})
+    @mock.patch("src.listings.drafts.requests.post")
+    def test_ai_sent_label_is_normalised(self, post):
+        post.return_value = ai_reply({"node": "collect_details", "fields": {"condition": "Like new"}})
+        draft_id = self.new_draft()
+        self.client.post("/api/seller/step", {"draft_id": draft_id, "event": {"type": "answer", "text": "x"}},
+                         format="json")
+        self.assertEqual(Listing.objects.get(pk=draft_id).condition, "like_new")
