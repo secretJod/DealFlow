@@ -41,6 +41,20 @@ def get_graph():
     return _graph
 
 
+_supervisor = None
+
+
+def get_supervisor():
+    """ADR 0006: every step goes through the supervisor (moderation, then the mode's agent graph)."""
+    global _supervisor
+    if _supervisor is None:
+        from multiagent.supervisor import Supervisor
+        _supervisor = Supervisor(
+            {"sell": lambda key, ev, flags: workflow.run_step(get_graph(), key, ev, flags)},
+            current={"sell": lambda key: workflow.snapshot_response(get_graph().get_state(workflow.thread_config(key)))})
+    return _supervisor
+
+
 def set_graph(graph):
     """Tests: inject a graph (e.g. with mocked research/LLM and an in-memory checkpointer)."""
     global _graph
@@ -84,7 +98,7 @@ def seller_step():
     event = {k: v for k, v in event.items() if k not in ("phone", "whatsapp") or isinstance(v, bool)}
     start = time.monotonic()
     try:
-        out = workflow.run_step(get_graph(), draft_id, event, _flags_from_django(body.get("state")))
+        out = get_supervisor().step("sell", draft_id, event, _flags_from_django(body.get("state")))
     except Exception:
         log.exception("seller_step failed rid=%s draft=%s", rid, draft_id)
         return _error("seller_unavailable", "The selling assistant is temporarily unavailable.", 503, rid)
