@@ -29,7 +29,7 @@ Separate from `Listing`. It is never returned by marketplace search, feed or det
 | title | varchar(160) | page/listing title, phone-scrubbed |
 | observed_at | timestamptz | when we read it |
 | origin | varchar(12) | `backfill`, `live` (written back by web_research) or `listing` (a published DealFlow sale, optional later) |
-| embedding | vector(384) | fastembed, same model as listings, HNSW cosine |
+| embedding | vector(EMBEDDING_DIMENSIONS) | fastembed, same model and dimension constant as listings, HNSW cosine |
 
 Indexes: `(category, brand, model)`, `(observed_at)`, unique `source_url`, HNSW on embedding.
 
