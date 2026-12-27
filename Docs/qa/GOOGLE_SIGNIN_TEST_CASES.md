@@ -27,3 +27,16 @@ Issue #149 tracks this QA plan. The cases below are intended for review before e
 - Backend tests should mock `google.oauth2.id_token.verify_oauth2_token` and supply controlled claims for valid, wrong audience, expired, unverified email, and linking cases.
 - Frontend tests should mock GIS and the refresh endpoint. They should assert the access token remains in memory and that the interceptor makes one refresh attempt before retrying once.
 - Production deployment verification should confirm `GOOGLE_CLIENT_ID` and `VITE_GOOGLE_CLIENT_ID` are configured without recording their values in test output or documentation.
+
+## Headed browser acceptance sequence
+
+Run this against the conflict-free release preview after backend PR #155 and frontend PR #157 are integrated. Use the configured client ID without copying it into logs or artifacts.
+
+1. Start logged out, click “Continue with Google”, and complete the Google chooser. Confirm the signed-in UI and authenticated API access.
+2. Reload the page. Confirm the refresh cookie restores the session without showing the Google chooser again.
+3. In a controlled test, expire the access token and make a protected request. Confirm one silent refresh and one successful retry.
+4. Click Log out. Confirm the refresh cookie is cleared, protected content is unavailable, and the UI returns to logged out.
+5. Inspect browser storage. Confirm the access token is absent from localStorage and sessionStorage.
+6. Confirm `/api/token/` and `/api/register/` return 404 while Django admin staff password login remains available.
+
+Capture the release commit, screenshots, video/trace, console errors, and relevant network status. Do not include Google credential contents or configured ID values.
