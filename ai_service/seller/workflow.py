@@ -20,6 +20,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from . import ad_writer as AW
+from . import market as MK
 from . import research as research_mod
 from . import tools as T
 from .agent import clarify as AC
@@ -81,6 +82,9 @@ class SellerState(TypedDict, total=False):
     web_missing: list[str]
     web_usage: dict
     web_prices: list[dict]
+    kb_prices: list[dict]               # market_price rows as points (ADR 0005)
+    kb_new_prices: list[dict]
+    kb_enough: bool
     new_prices: list[dict]
     timings_ms: dict
 
@@ -413,11 +417,15 @@ class Agent:
     """Dependencies of the help-path agent (all injectable for tests)."""
 
     def __init__(self, llm_json: Callable | None = None, fetch: Callable | None = None,
-                 comparables: Callable | None = None):
+                 comparables: Callable | None = None, kb: Callable | None = None,
+                 store: Callable | None = None):
         from . import web
         self.llm_json = llm_json
         self.fetch = fetch or web.fetch_pages
         self.comparables = comparables or research_mod.search_comparables
+        # Market-price KB (ADR 0005 §4). None = disabled (tests); api.get_graph wires the real client.
+        self.kb = kb
+        self.store = store
 
 
 def _timed(state, name, start, extra=None):
@@ -553,6 +561,23 @@ def make_agent_research_node(agent: Agent):
     return agent_research
 
 
+def make_kb_node(agent: Agent):
+    def kb_lookup(state: SellerState):
+        """ADR 0005 §4: our market data first; retries (run ≥ 2) always go to the web."""
+        start = time.monotonic()
+        u = state.get("understood") or {}
+        rows = []
+        if agent.kb is not None and state.get("research_runs", 1) < 2:
+            try:
+                rows = agent.kb(u) or []
+            except Exception:   # never crash the turn: the web path takes over
+                rows = []
+        used, new = MK.to_points(rows)
+        return {"kb_prices": used, "kb_new_prices": new, "kb_enough": MK.enough(used, u),
+                "timings_ms": _timed(state, "kb_lookup", start)}
+    return kb_lookup
+
+
 def make_plan_node(agent: Agent):
     def plan_queries(state: SellerState):
         start = time.monotonic()
@@ -595,17 +620,35 @@ def make_combine_node(agent: Agent):
             raw = agent.comparables(" ".join(filter(None, [u.get("brand"), AU.title_of(u)])))
         except Exception:
             raw = []
-        est = AX.combine(state.get("web_prices") or [], state.get("new_prices") or [], AX.listing_points(raw, u), u,
-                         state.get("web_missing"))
+        web_used, web_new = state.get("web_prices") or [], state.get("new_prices") or []
+        kb_used, kb_new = state.get("kb_prices") or [], state.get("kb_new_prices") or []
+        if state.get("kb_enough"):
+            path, missing = "kb", []
+        elif web_used:
+            path, missing = ("mixed" if kb_used else "web"), state.get("web_missing")
+        elif kb_used:   # web failed or found nothing: use what our market data has, flagged low
+            path, missing = "kb", state.get("web_missing")
+        else:
+            path, missing = "web", state.get("web_missing")
+        est = AX.combine(web_used + kb_used, web_new + kb_new, AX.listing_points(raw, u), u, missing)
+        est["research_path"] = path
+        if path == "kb" and not state.get("kb_enough") and est.get("suggested") is not None:
+            est["confidence"] = "low"
+        if agent.store is not None and (web_used or web_new):
+            try:
+                agent.store(MK.rows_for_writeback(web_used + web_new, u))
+            except Exception:
+                pass
         timings = _timed(state, "combine", start)
         timings["total"] = sum(v for k, v in timings.items() if k != "total")
         wu = state.get("web_usage") or {}
         est["usage"] = {"timings_ms": timings, "tavily_credits": wu.get("tavily_credits", 0),
-                        "queries": state.get("queries"), "web_skipped": None, "attempt": state.get("research_runs", 1),
+                        "queries": state.get("queries") if path != "kb" or not state.get("kb_enough") else [],
+                        "research_path": path, "kb_rows": len(kb_used) + len(kb_new), "web_skipped": None, "attempt": state.get("research_runs", 1),
                         "web": {k: v for k, v in wu.items() if k not in ("timings_ms", "queries")}}
         prev = state.get("last_research")
         base = {"last_research": est, "decision": "researched", "timings_ms": timings, "web_prices": [],
-                "new_prices": []}
+                "new_prices": [], "kb_prices": [], "kb_new_prices": [], "kb_enough": False}
         if prev and _fingerprint(prev) == _fingerprint(est):
             return {**base, "notice": NOTHING_NEW_MSG}
         return {**base, "research_attempts": state.get("research_attempts", 0) + 1, "notice": ""}
@@ -627,7 +670,8 @@ def agent_proposal(est: dict, options: list[str], left: int) -> dict:
         text, opts = "\n".join(lines), options
     ui = {"type": "price_proposal", "low": est.get("low"), "suggested": est.get("suggested"), "high": est.get("high"),
           "currency": "INR", "confidence": est.get("confidence"), "reasons": est.get("reasons", []),
-          "sources": est.get("sources", []), "missing": est.get("missing", []), "options": opts, "attempts_left": left}
+          "sources": est.get("sources", []), "missing": est.get("missing", []),
+          "research_path": est.get("research_path"), "options": opts, "attempts_left": left}
     return {"text": text, "ui": ui, "usage": {"research": est.get("usage", {}), "llm": "none"}}
 
 
@@ -649,7 +693,11 @@ def route_clarify(state) -> str:
 
 def route_agent_research(state) -> str:
     d = state.get("decision")
-    return "plan_queries" if d == "reserved" else "collect_details" if d == "give_up" else "agent_research"
+    return "kb_lookup" if d == "reserved" else "collect_details" if d == "give_up" else "agent_research"
+
+
+def route_kb(state) -> str:
+    return "combine" if state.get("kb_enough") else "plan_queries"
 
 
 # --------------------------------------------------------------------------- edges
@@ -733,6 +781,7 @@ def build_graph(checkpointer=None, *, research_fn: Callable | None = None, llm: 
         g.add_node("understand", make_understand_node(agent))
         g.add_node("clarify", make_clarify_node(agent))
         g.add_node("agent_research", make_agent_research_node(agent))
+        g.add_node("kb_lookup", make_kb_node(agent))
         g.add_node("plan_queries", make_plan_node(agent))
         g.add_node("web_research", make_web_node(agent))
         g.add_node("extract_prices", make_extract_node(agent))
@@ -741,7 +790,8 @@ def build_graph(checkpointer=None, *, research_fn: Callable | None = None, llm: 
                                 ["understand", "clarify", "agent_research", "collect_details"])
         g.add_conditional_edges("clarify", route_clarify, ["clarify", "agent_research"])
         g.add_conditional_edges("agent_research", route_agent_research,
-                                ["agent_research", "plan_queries", "collect_details"])
+                                ["agent_research", "kb_lookup", "collect_details"])
+        g.add_conditional_edges("kb_lookup", route_kb, ["combine", "plan_queries"])
         g.add_edge("plan_queries", "web_research")
         g.add_edge("web_research", "extract_prices")
         g.add_edge("extract_prices", "combine")
@@ -778,7 +828,7 @@ def snapshot_response(snap) -> dict:
             payload = task.interrupts[0].value
             break
     # free_text/pages/raw prices stay in the checkpoint only (privacy + agent_state size)
-    state = {k: v for k, v in values.items() if k not in ("proposal", "notice", "free_text", "pages", "web_prices",
+    state = {k: v for k, v in values.items() if k not in ("proposal", "notice", "free_text", "pages", "web_prices", "kb_prices", "kb_new_prices",
                                                           "new_prices")}
     if state.get("fields") is not None:  # Django #146 reads the ad text from state.fields
         ai = values.get("ai_text") or {}
