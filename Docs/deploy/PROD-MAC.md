@@ -186,7 +186,8 @@ Internal-only table rows:
 
 ## Operations
 
-- **No seed data:** nothing in compose, the images or deploy loads fixtures or seeds (ADR 0005). Prod starts with zero listings.
+- **Internal endpoints:** the gateway returns 404 for `/api/internal/*` (search-usage, market-prices). ai_service reaches Django directly at `backend:8000`. Check: `scripts/ci/gateway_check.sh`.
+- **No seed data:** nothing in compose, the images or deploy loads fixtures or seeds (ADR 0005). Prod starts with zero listings. A DB that was ever seeded (dev/staging only) is cleaned with `manage.py purge_seed_data` (dry run) and then `--yes` (#187). Prod is never seeded, so it doesn't need this.
 - **Market refresh:** `prodctl logs dealflow scheduler`. To force a run, delete `data/dealflow/scheduler/market_refresh.last`; it runs within the hour.
 
 - **Rollback:** automatic when health fails. By hand: `deploy-app.sh rollback dealflow`. Images tagged `:<sha>` are kept for the current and previous releases.
