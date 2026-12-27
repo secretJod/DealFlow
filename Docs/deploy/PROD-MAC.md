@@ -13,8 +13,9 @@ zrok is not live. The `dealflow` zrok name is reserved, and `dealflow.shares.zro
 | backend: Django, gunicorn 1×8 gthread | 318 MB / 64 MB | 384m | **120 MiB** | multi-stage; static files collected at build |
 | ai_service: Flask, gunicorn 1×8, **ONNX/fastembed, no torch** | ≈630 MB / 354 MB | 768m | **293 MiB** (peak with all 3 models loaded: **617 MiB**) | models baked in at build: MiniLM router, bge-small, ms-marco reranker |
 | db: pgvector/pgvector:pg16 | 160 MB compressed | 384m | **28 MiB** | shared_buffers 64MB, max_connections 30 |
+| scheduler (weekly `ingest_market_prices --refresh --max-credits 300`, ADR 0005) | same image as backend | 384m | **≈1 MiB** (sleeping shell; a run is Django + bge) | stamp in `data/dealflow/scheduler`, so redeploys never re-run it |
 | migrate (one-off) | same image as backend | 384m | 0 after it exits | `migrate` + `embed_listings`, then exits |
-| **total** | ≈1.2 GB on disk per release | **1.56 GiB ceiling** | **≈450 MiB idle** | about 4.4 GiB is free in the VM, so no Colima change is needed |
+| **total** | ≈1.2 GB on disk per release | **1.94 GiB ceiling** (1.56 without the scheduler) | **≈450 MiB idle** | about 4.4 GiB is free in the VM, so no Colima change is needed |
 
 The figures above were measured on 2026-12-24 with `docker stats` on the full production stack built locally (arm64), after health turned green and a few chat calls.
 The switch from torch to ONNX comes from the Architect (#141/#142/#144). Parity was checked: identical router intents on 8/8 test queries, and bge/reranker cosine 1.0.
@@ -67,7 +68,7 @@ In `inject_env()`:
 +    dealflow) install -m 600 "$BASE/shared/root.env"    "$dir/.env"
 +              install -m 600 "$BASE/shared/backend.env" "$dir/deploy/backend.env"
 +              install -m 600 "$BASE/shared/ai.env"      "$dir/deploy/ai.env"
-+              mkdir -p "$PROD_ROOT/data/dealflow/media" ;;
++              mkdir -p "$PROD_ROOT/data/dealflow"/{media,scheduler} ;;
    esac
 ```
 
@@ -184,6 +185,9 @@ Internal-only table rows:
 ```
 
 ## Operations
+
+- **No seed data:** nothing in compose, the images or deploy loads fixtures or seeds (ADR 0005). Prod starts with zero listings.
+- **Market refresh:** `prodctl logs dealflow scheduler`. To force a run, delete `data/dealflow/scheduler/market_refresh.last`; it runs within the hour.
 
 - **Rollback:** automatic when health fails. By hand: `deploy-app.sh rollback dealflow`. Images tagged `:<sha>` are kept for the current and previous releases.
 - **Logs:** `prodctl logs dealflow backend` (or `ai_service`, `db`, `gateway`).
