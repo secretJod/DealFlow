@@ -284,3 +284,9 @@ Architect: this design, review of every PR. Backend: `ai_service/seller/web.py` 
 * The ad writer receives all filled slots (no unknowns, no expected_price, no reason unless the seller wants it in the ad).
 * The response keeps the §8.7 contract: `ui:{type:"clarify", fields, choices, ack}`, with `understood` top-level.
 * **Tests (QA + unit):** Hinglish "Honda Shine hai, 2 saal purani, thode scratches, Mumbai"; out-of-order details across 3 messages; a correction; a "don't know"; the turn cap of 4; never re-asking a known slot.
+
+### 9.1 Response fields pinned (KB + broker), supersedes the names in ADR 0005 §4
+* `proposal.research_path` (mirrored from `ui.research_path`): `"kb"` (knowledge base only), `"web"` (web only), `"mixed"` (KB rows + this turn's web results). The ADR 0005 value `kb_partial` is dropped: if the web fails and KB rows exist, the result is `"kb"` with `confidence:"low"` and a `missing` entry.
+* `sources[]`: `{url, title, price, kind, source_name, observed_at (ISO 8601 date), city?}`. `kind` ∈ `market_used | market_new | listing | web_used | web_new`. `source_name` is a display name ("BikeWale"); listings use "DealFlow".
+* clarify: `ui:{type:"clarify", ack, fields, choices}`. `choices` may be `{}`, in which case the UI shows the text box only.
+* Events: `{type:"answer", text}` for answers and corrections. `{type:"skip"}` = "don't know" for **all fields asked in this turn** (they become `unknown`, never asked again). `{type:"skip", field:"km"}` marks only that field.

@@ -53,10 +53,10 @@ agent_research ─▶ kb_lookup ──enough──▶ combine ─▶ propose    
                        └──not enough──▶ plan_queries ─▶ web_research ─▶ extract_prices ─▶ combine (path = "web") ─▶ write-back
 ```
 * Query: `GET /api/internal/market-prices/?category&brand&model&year&km&city` (internal token). Django filters exact `brand+model` (normalised), `observed_at ≥ now-30d`, year ±1 (or age ±12 months), and storage equal when stated. The embedding is used only to rank near-variants, never to widen across models.
-* **Enough** = `KB_MIN_MATCHES` (default 5) used_asking rows, from ≥ 2 sources, at least 2 of them in the same city or state. Otherwise go to the web. If the web fails, KB rows are used anyway (path `kb_partial`, low confidence).
+* **Enough** = `KB_MIN_MATCHES` (default 5) used_asking rows, from ≥ 2 sources, at least 2 of them in the same city or state. Otherwise go to the web. If the web fails, KB rows are used anyway (research_path `kb`, low confidence).
 * **Retry always goes to the web** (attempt ≥ 2 skips kb_lookup), consistent with "never the same result".
 * Published DealFlow listings are still added only when published **and** an exact match (unchanged).
-* The proposal gains `path: "kb" | "web" | "kb_partial"`. Each source is `{url, title, price, kind, source_name, observed_at}`. The UI shows "From our market data" or "Searched the web now", and the source plus date per data point.
+* The proposal gains `research_path: "kb" | "web" | "mixed"` (names pinned in ADR 0003 §9.1). Each source is `{url, title, price, kind, source_name, observed_at}`. The UI shows "From our market data" or "Searched the web now", and the source plus date per data point.
 * `usage.timings_ms.kb_lookup` is recorded. The KB path target is < 3 s total.
 
 ## 5. Ownership
