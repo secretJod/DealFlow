@@ -43,7 +43,7 @@ Indexes: `(category, brand, model)`, `(observed_at)`, unique `source_url`, HNSW 
 * **Backfill seed list:** `backend/src/market/seed_models.yaml` holds the top ~25 models per category (Honda Shine, Activa, Splendor, Swift, iPhone 13…). This is a list of names to search, not price data.
 * **Credits:** shared `SEARCH_MONTHLY_LIMIT` counter. Backfill is capped by `--max-credits` (default 300), so live sellers always keep ≥ 600/month. Run log: rows added/updated/dropped, credits, duration.
 * **Schedule:** weekly cron (DevOps), which refreshes models whose newest row is > 21 days old, within the credit cap.
-* **Flywheel:** every live `web_research` → `extract_prices` result is POSTed by Django to `market_price` with origin `live` (Django already proxies the step and holds the DB). Outliers are dropped and only verified prices kept (the amount must appear on the page, ADR 0003 §8.3.5).
+* **Flywheel:** every live `web_research` → `extract_prices` result is POSTed by the ai_service (background, best effort) to Django `POST /api/internal/market-prices/` with origin `live`; Django validates through `clean_market_row` and is still the only DB writer (amended 2026-12-27, #191). Outliers are dropped and only verified prices kept (the amount must appear on the page, ADR 0003 §8.3.5).
 
 ## 4. Research routing (LangGraph, help path)
 New node `kb_lookup` between `agent_research` and `plan_queries`:
