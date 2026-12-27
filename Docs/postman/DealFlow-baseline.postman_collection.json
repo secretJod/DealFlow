@@ -24,13 +24,17 @@
     {
       "key": "googleIdToken",
       "value": ""
+    },
+    {
+      "key": "frontendOrigin",
+      "value": "http://localhost:5173"
     }
   ],
   "event": [],
   "item": [
     {
       "name": "Auth (Google)",
-      "description": "ADR 0004. See Docs/api/auth.md. Set googleIdToken (a real Google ID token, valid ~1h) in the environment to run the happy path; the negative cases run without it.",
+      "description": "ADR 0004. See Docs/api/auth.md. Set googleIdToken (a real Google ID token, valid ~1h) in the environment to run the happy path; the negative cases run without it. Refresh/logout need an allowed Origin header (frontendOrigin) or the backend returns 403 bad_origin.",
       "item": [
         {
           "name": "Google sign-in — missing credential (400)",
@@ -58,7 +62,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 400', () => pm.response.to.have.status(400));"
+                  "pm.test('status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('code missing_credential', () => pm.expect(pm.response.json().error.code).to.eql('missing_credential'));"
                 ]
               }
             }
@@ -90,7 +95,32 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 401', () => pm.response.to.have.status(401));"
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('code invalid_token', () => pm.expect(pm.response.json().error.code).to.eql('invalid_token'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh — no Origin header (403 bad_origin)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/auth/refresh/",
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 403', () => pm.response.to.have.status(403));",
+                  "pm.test('code bad_origin', () => pm.expect(pm.response.json().error.code).to.eql('bad_origin'));"
                 ]
               }
             }
@@ -100,7 +130,12 @@
           "name": "Refresh — no cookie (401)",
           "request": {
             "method": "POST",
-            "header": [],
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              }
+            ],
             "url": "{{baseUrl}}/api/auth/refresh/",
             "description": "",
             "auth": {
@@ -122,7 +157,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 401', () => pm.response.to.have.status(401));"
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('code no_session', () => pm.expect(pm.response.json().error.code).to.eql('no_session'));"
                 ]
               }
             }
@@ -165,7 +201,7 @@
                 "exec": [
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
                   "const j = pm.response.json();",
-                  "pm.test('body has access + user, no refresh', () => { pm.expect(j.access).to.be.a('string'); pm.expect(j.user).to.be.an('object'); pm.expect(j).to.not.have.property('refresh'); });",
+                  "pm.test('body has access + user, no refresh', () => { pm.expect(j.access).to.be.a('string'); pm.expect(j.user).to.be.an('object'); pm.expect(j).to.have.property('created'); pm.expect(j).to.not.have.property('refresh'); });",
                   "const sc = pm.response.headers.filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
                   "pm.test('refresh cookie is HttpOnly, Path=/api/auth/', () => { pm.expect(sc).to.match(/HttpOnly/i); pm.expect(sc).to.match(/Path=\\/api\\/auth\\//i); });",
                   "pm.collectionVariables.set('accessToken', j.access);"
@@ -178,7 +214,12 @@
           "name": "Refresh (rotates cookie)",
           "request": {
             "method": "POST",
-            "header": [],
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              }
+            ],
             "url": "{{baseUrl}}/api/auth/refresh/",
             "description": "",
             "auth": {
@@ -214,7 +255,12 @@
           "name": "Logout (blacklist + clear cookie)",
           "request": {
             "method": "POST",
-            "header": [],
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              }
+            ],
             "url": "{{baseUrl}}/api/auth/logout/",
             "description": "Run last in a session; listings requests after this still work until the 15-min access token expires.",
             "auth": {
@@ -236,7 +282,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 200/205', () => pm.expect(pm.response.code).to.be.oneOf([200, 205]));"
+                  "pm.test('status 204', () => pm.response.to.have.status(204));"
                 ]
               }
             }
@@ -246,7 +292,12 @@
           "name": "Refresh after logout (401)",
           "request": {
             "method": "POST",
-            "header": [],
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              }
+            ],
             "url": "{{baseUrl}}/api/auth/refresh/",
             "description": "",
             "auth": {
