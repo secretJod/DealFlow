@@ -10,7 +10,8 @@ import re
 from typing import Callable
 
 KEYS = ("category", "brand", "model", "variant", "year", "age_months", "km", "usage", "condition", "defects",
-        "city", "accessories", "storage", "confidence")
+        "city", "accessories", "storage", "has_bill", "warranty_months", "reason_for_selling", "expected_price",
+        "confidence")
 CONDITIONS = ("new", "like_new", "good", "fair", "poor")
 CATEGORIES = ("Vehicles", "Mobiles", "Electronics", "Furniture", "Fashion", "Home", "Books", "Sports", "Other")
 
@@ -176,6 +177,27 @@ def rules(text: str) -> dict:
                             ("helmet", r"helmet"), ("papers", r"papers|\brc\b")) if re.search(pat, t)]
     if acc and out.get("condition") != "new":
         out["accessories"] = acc
+    # broker slots (ADR 0003 §9): bill, warranty, expected price
+    if re.search(r"\b(no|without|bina)\s+bill|\bbill\s+(nahi|nhi|nahin|not|missing|lost)", t):
+        out["has_bill"] = "no"
+    elif re.search(r"\bbill\b|invoice", t):
+        out["has_bill"] = "yes"
+    if re.search(r"no\s+warranty|warranty\s+(khatam|over|expired|nahi|nhi)|out of warranty", t):
+        out["warranty_months"] = 0
+    else:
+        m = re.search(_N + r"\s*(months?|mahine|mahina|years?|saal)\s*(?:ki\s+|of\s+)?(?:warranty|guarantee)", t) \
+            or re.search(r"warranty\D{0,20}?" + _N + r"\s*(months?|mahine|mahina|years?|saal)", t)
+        if m:
+            n = _num(m.group(1))
+            out["warranty_months"] = int(round(n * 12)) if m.group(2).startswith(("year", "saal")) else int(round(n))
+    m = re.search(r"(?:expect\w*|want(?:ing)?|chahiye|chahta|chahti|asking)\D{0,15}?(?:₹|rs\.?|inr)?\s*"
+                  r"(\d[\d,]*(?:\.\d+)?)\s*(k|thousand|hazar|lakh|lac|l)?\b", t)
+    if m:
+        n = float(m.group(1).replace(",", ""))
+        unit = m.group(2) or ""
+        n *= 1000 if unit in ("k", "thousand", "hazar") else 100000 if unit in ("lakh", "lac", "l") else 1
+        if 500 <= n <= 1e8:
+            out["expected_price"] = int(n)
     # city
     for c in sorted(CITIES, key=len, reverse=True):
         if _has(t, c.lower()):
@@ -195,13 +217,20 @@ def _clean_llm(data: dict) -> dict:
         v = data.get(k)
         if v in (None, "", [], {}):
             continue
-        if k in ("year", "age_months", "km"):
+        if k in ("year", "age_months", "km", "warranty_months", "expected_price"):
             try:
                 v = int(float(v))
             except (TypeError, ValueError):
                 continue
             if v < 0 or (k == "year" and not 1980 <= v <= 2030):
                 continue
+        elif k == "has_bill":
+            v = "yes" if v is True or str(v).strip().lower() in ("yes", "true", "haan", "ha") else \
+                "no" if v is False or str(v).strip().lower() in ("no", "false", "nahi") else None
+            if not v:
+                continue
+        elif k == "reason_for_selling":
+            v = str(v).strip()[:120]
         elif k == "condition":
             v = str(v).strip().lower().replace(" ", "_").replace("-", "_")
             if v not in CONDITIONS:
@@ -244,8 +273,12 @@ def merge(prior: dict, new: dict, *, override: bool = False) -> dict:
     return out
 
 
-def understand(text: str, prior: dict | None = None, llm_json: Callable | None = None) -> tuple[dict, dict]:
-    """Return (understood, usage). Never raises."""
+def understand(text: str, prior: dict | None = None, llm_json: Callable | None = None,
+               correction: bool = False) -> tuple[dict, dict]:
+    """Return (understood, usage). Never raises.
+
+    correction=True (every follow-up message, ADR 0003 §9): what this message says overwrites the
+    prior value ("actually it's 3 years"); lists still accumulate."""
     prior = dict(prior or {})
     ruled = rules(text)
     usage: dict = {"llm": "none"}
@@ -262,6 +295,14 @@ def understand(text: str, prior: dict | None = None, llm_json: Callable | None =
                                if k in ("age_months", "km", "year", "storage", "city") or k not in llm_part}}
     if llm_part.get("model") and ruled.get("model") and ruled["model"].lower() not in llm_part["model"].lower():
         combined["model"] = ruled["model"]
+    if correction and combined:
+        lists = {k: combined.pop(k) for k in ("defects", "accessories") if k in combined}
+        if "age_months" in combined and "year" not in combined:
+            prior.pop("year", None)          # a stated age replaces an older year
+        if "year" in combined and "age_months" not in combined:
+            prior.pop("age_months", None)    # recomputed from the new year by merge()
+        out = merge(merge(prior, combined, override=True), lists)
+        return out, usage
     return merge(prior, combined), usage
 
 

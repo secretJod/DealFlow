@@ -33,7 +33,9 @@ def seller_numbers(listing):
         if listing.age_months % 12 == 0:          # "24 months" may be written as "2 years"
             found.add(str(listing.age_months // 12))
     # Help path: details the seller stated in free text (km, year, storage, model "SP 125" ...).
-    for value in (getattr(listing, "understood", None) or {}).values():
+    for key, value in (getattr(listing, "understood", None) or {}).items():
+        if key in ("expected_price", "reason_for_selling"):   # never in the ad (ADR 0003 §9)
+            continue
         for item in value if isinstance(value, list) else [value]:
             if isinstance(item, (str, int, float)) and not isinstance(item, bool):
                 found |= numbers_in(str(item))

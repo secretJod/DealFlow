@@ -194,7 +194,8 @@ def to_proposal(g, d, fetch):
     assert r["state"]["node"] == "understand" and r["ui"]["type"] == "free_text"
     r = step(g, d, {"type": "answer", "text": "my bike honda 2 years old some scratch mumbai"})
     assert r["state"]["node"] == "clarify" and r["ui"] == {"type": "clarify", "fields": ["model", "km"],
-                                                           "choices": r["ui"]["choices"]}
+                                                           "choices": r["ui"]["choices"], "ack": r["ui"]["ack"]}
+    assert r["ui"]["ack"].startswith("Got it: ") and "Mumbai" in r["ui"]["ack"]
     assert r["understood"]["city"] == "Mumbai" and "free_text" not in r["state"]
     r = step(g, d, {"type": "answer", "text": "Shine, around 18000 km"})
     assert r["state"]["node"] == "research" and "reserve_research_attempt" in r["actions"]

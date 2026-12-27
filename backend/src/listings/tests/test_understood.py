@@ -75,3 +75,14 @@ class UnderstoodFactsTests(TestCase):
                       understood={"km": 18000, "year": 2023, "variant": "125cc", "defects": ["2 small dents"]})
         self.assertEqual(invented_numbers(lst, "Honda Shine 125cc, 2023", "2 years old, 18,000 km, 2 small dents"), set())
         self.assertEqual(invented_numbers(lst, "Honda Shine", "only 9,000 km"), {"9000"})
+
+    def test_broker_slots_accepted_but_expected_price_never_an_ad_fact(self):
+        from django.contrib.auth.models import User
+        from src.listings.ad_facts import invented_numbers
+        from src.listings.drafts import clean_understood
+        got = clean_understood({"has_bill": "yes", "warranty_months": 6, "expected_price": 45000,
+                                "reason_for_selling": "upgrading"})
+        self.assertEqual(got["warranty_months"], 6)
+        lst = Listing(owner=User.objects.create_user("dave"), title="iPhone 13", understood=got)
+        self.assertEqual(invented_numbers(lst, "iPhone 13", "6 months warranty left"), set())
+        self.assertEqual(invented_numbers(lst, "iPhone 13", "yours for 45000"), {"45000"})

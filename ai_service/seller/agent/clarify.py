@@ -1,11 +1,27 @@
-"""clarify: ask only price-critical fields that are missing and not yet asked (ADR 0003 §8.3.2)."""
+"""clarify: the broker turn (ADR 0003 §8.3.2 + §9).
+
+Slot choice is deterministic: CRITICAL fields first, then ad-value fields, never a slot that is
+known, unknown ("don't know") or already asked; at most 2 per turn; stop when every CRITICAL slot
+is filled or unknown, after MAX_TURNS follow-ups, or when the seller says "that's all / bas".
+The LLM (optional) only phrases the turn."""
 from __future__ import annotations
 
-from .understand import BRANDS
+import re
+
+from .understand import BRANDS, summary
 
 CRITICAL = {"Vehicles": ["model", "km"], "Mobiles": ["model", "storage"], "Electronics": ["model"]}
 DEFAULT_CRITICAL = ["model"]
 MAX_PER_TURN = 2
+MAX_TURNS = 4
+MAX_ASKS = 2
+AD_VALUE = {"Mobiles": ["has_bill", "warranty_months", "accessories"],
+            "Electronics": ["has_bill", "warranty_months", "accessories"],
+            "Vehicles": ["accessories"]}
+DEFAULT_AD_VALUE = ["accessories"]
+STOP_RE = re.compile(r"\b(that'?s all|thats it|that'?s it|bas|bass|enough|nothing else|bas itna|itna hi|done)\b", re.I)
+DONT_KNOW_RE = re.compile(r"don'?t know|dont know|not sure|no idea|idk|pata nahi|pata nhi|pta nahi|maloom nahi|"
+                          r"malum nahi|yaad nahi|nahi pata", re.I)
 
 
 def critical_fields(u: dict) -> list[str]:
@@ -20,11 +36,43 @@ def missing_critical(u: dict, asked: list[str] | None = None) -> list[str]:
     return out[:MAX_PER_TURN]
 
 
+def _empty(u, f):
+    return u.get(f) in (None, "", [])
+
+
+def open_critical(u: dict, unknown=None) -> list[str]:
+    """CRITICAL slots still empty and not marked unknown (the stop rule looks only at these)."""
+    unknown = set(unknown or [])
+    out = [f for f in critical_fields(u) if f not in unknown and _empty(u, f)]
+    if u.get("category") == "Furniture" and (u.get("brand") or u.get("variant")):
+        out = [f for f in out if f != "model"]
+    return out
+
+
+def next_slots(u: dict, unknown=None, asked=None) -> list[str]:
+    """Up to 2 slots to ask now, by price impact. [] = stop asking."""
+    asked = list(asked or [])
+    # a slot asked twice without an answer is dropped (no nagging); once is fine to re-ask
+    skip = set(unknown or []) | {f for f in asked if asked.count(f) >= MAX_ASKS}
+    crit = [f for f in open_critical(u, unknown) if f not in skip]
+    if not crit:
+        return []
+    extra = [f for f in AD_VALUE.get(u.get("category") or "", DEFAULT_AD_VALUE) if f not in skip and _empty(u, f)]
+    return (crit + extra)[:MAX_PER_TURN]
+
+
+def ack(u: dict, corrected: bool = False) -> str:
+    """'Got it, …' built only from what the seller said (no invented facts)."""
+    return ("Updated: " if corrected else "Got it: ") + summary(u) + "."
+
+
 def choices_for(field: str, u: dict) -> list[str]:
     if field == "model" and u.get("brand"):
         return list(BRANDS.get(str(u["brand"]).lower(), ("", []))[1])[:6]
     if field == "storage":
         return ["64GB", "128GB", "256GB", "512GB"]
+    if field == "has_bill":
+        return ["Yes", "No"]
     if field == "km":
         return ["under 10,000 km", "10,000–25,000 km", "25,000–50,000 km", "over 50,000 km"]
     return []
@@ -44,6 +92,12 @@ def question(fields: list[str], u: dict) -> tuple[str, dict]:
             parts.append("Roughly how many km has it done?")
         elif f == "storage":
             parts.append("How much storage does it have (e.g. 128GB)?")
+        elif f == "has_bill":
+            parts.append("Do you still have the bill?")
+        elif f == "warranty_months":
+            parts.append("Is any warranty left?")
+        elif f == "accessories":
+            parts.append("Anything that comes with it (box, charger, papers…)?")
         else:
             parts.append(f"What's the {f.replace('_', ' ')}?")
     if len(parts) == 2:
