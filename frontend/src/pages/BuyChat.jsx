@@ -90,7 +90,10 @@ export default function BuyChat() {
     try {
       const res = await buyerStep(sessionId, event);
       setSessionId(res.session_id); saveBuyerSession(res.session_id);
-      if (res.reply) setMsgs((m) => [...m, { role: "assistant", text: res.reply }]);
+      const say = res.reply || res.notice;
+      if (say) setMsgs((m) => [...m, { role: "assistant", text: say }]);
+      const ids = res.state?.buyer?.saved_ids;
+      if (Array.isArray(ids)) setSaved(new Set(ids));
       setStep(res);
       return res;
     } catch (err) { setError(chatErrorMessage(err)); return null; }
