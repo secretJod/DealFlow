@@ -4,6 +4,7 @@ Reuses plan_queries → web_research (Tavily search+extract, shared monthly budg
 extract_prices. No seller, no graph thread, no raw scraping. Django validates
 (clean_market_row), embeds and upserts the returned rows.
 """
+import hmac
 import os
 import time
 
@@ -43,7 +44,7 @@ def ingest_model(category, brand, model, max_credits, *, fetch=None, llm_json=No
 @bp.route("/internal/market/ingest", methods=["POST"])
 def market_ingest():
     token = os.getenv("INTERNAL_API_TOKEN")
-    if not token or request.headers.get("Authorization") != f"Bearer {token}":
+    if not token or not hmac.compare_digest(request.headers.get("Authorization", ""), f"Bearer {token}"):
         return jsonify({"error": {"code": "unauthorized", "message": "invalid internal token"}}), 401
     body = request.get_json(silent=True) or {}
     category, models = body.get("category"), body.get("models")
