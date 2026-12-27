@@ -6,7 +6,7 @@ range. Returns a dict of model fields, or ``None`` when the row is unusable.
 """
 import re
 from datetime import datetime
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -21,6 +21,7 @@ PRICE_TYPES = {"used_asking", "new"}
 ORIGINS = {"backfill", "live", "listing"}
 SPEC_KEYS = {"storage", "ram", "screen", "fuel", "transmission", "processor", "size", "material",
              "seats", "cc", "owners", "colour", "color"}
+ID_PARAMS = {"id", "pid", "itemid", "adid"}  # identify the item; other params are tracking
 MIN_PRICE, MAX_PRICE = 500, 100_000_000
 
 _PHONE = re.compile(r"(?:\+?91[\s-]?)?(?<!\d)[6-9]\d{4}[\s-]?\d{5}(?!\d)")
@@ -46,7 +47,8 @@ def canonical_url(url):
     path = parts.path.rstrip("/") or "/"
     host = parts.hostname.lower()
     host = host[4:] if host.startswith("www.") else host
-    out = urlunsplit(("https", host, path, "", ""))
+    keep = sorted((k, v) for k, v in parse_qsl(parts.query) if k.lower() in ID_PARAMS)
+    out = urlunsplit(("https", host, path, urlencode(keep), ""))
     return out if len(out) <= 500 else None
 
 

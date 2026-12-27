@@ -40,6 +40,12 @@ class CleanTests(TestCase):
         self.assertEqual(f["source_name"], "olx.in")
         self.assertEqual((f["category"], f["brand"], f["model"]), ("Vehicles", "honda", "shine"))
 
+    def test_url_keeps_item_id_params(self):
+        a = clean_market_row(row(source_url="https://x.in/view?pid=1&utm_source=g"), origin="live")
+        b = clean_market_row(row(source_url="https://x.in/view?pid=2"), origin="live")
+        self.assertEqual(a["source_url"], "https://x.in/view?pid=1")
+        self.assertNotEqual(a["source_url"], b["source_url"])
+
     def test_rejects_unusable(self):
         self.assertIsNone(clean_market_row(row(price=100), origin="live"))
         self.assertIsNone(clean_market_row(row(source_url="ftp://x"), origin="live"))
@@ -73,6 +79,8 @@ class StoreTests(TestCase):
             upsert_rows([row(category="phones", brand="Apple", model="iPhone 13", source_url=f"https://c.in/{s}",
                              specs={"storage": s}) for s in ("128GB", "256GB")], origin="backfill")
         self.assertEqual(len(lookup(brand="apple", model="iphone 13", storage="128 GB")), 1)
+        self.assertEqual(len(lookup(category="phones", brand="apple", model="iphone 13")), 2)
+        self.assertEqual(len(lookup(category="Vehicles", brand="apple", model="iphone 13")), 0)
 
 
 @override_settings()
@@ -98,6 +106,7 @@ class EndpointTests(TestCase):
         self.assertEqual(src["source_name"], "olx.in")
         self.assertEqual(src["observed_at"], timezone.now().date().isoformat())
         self.assertNotIn("embedding", src)
+        self.assertTrue(src["age_known"])
 
     def test_not_in_marketplace_search(self):
         with no_embed():

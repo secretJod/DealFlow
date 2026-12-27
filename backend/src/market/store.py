@@ -60,6 +60,9 @@ def lookup(category=None, brand="", model="", year=None, age_months=None, storag
         return []
     qs = MarketPrice.objects.filter(brand=brand, model=model,
                                     observed_at__gte=timezone.now() - timedelta(days=FRESH_DAYS))
+    if category:
+        from .clean import CATEGORIES
+        qs = qs.filter(category=CATEGORIES.get(str(category).strip().lower(), category))
     if year:
         qs = qs.filter(Q(year__isnull=True) | Q(year__gte=year - 1, year__lte=year + 1))
     elif age_months is not None:
@@ -81,6 +84,7 @@ def as_source(r):
         "observed_at": r.observed_at.date().isoformat(), "city": r.city, "state": r.state,
         "year": r.year, "age_months": r.age_months, "km": r.km, "condition": r.condition,
         "specs": r.specs, "origin": r.origin,
+        "age_known": r.year is not None or r.age_months is not None,  # only these count toward KB_MIN_MATCHES
     }
 
 
