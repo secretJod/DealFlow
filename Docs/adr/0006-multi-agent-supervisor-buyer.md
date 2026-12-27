@@ -67,6 +67,8 @@ Agents return partial updates only to their own keys plus `next` and `usage` (re
 
 **Response contract** (`POST /api/buyer/step {session_id?, event}`): `{state, reply, ui:{type:"buyer_clarify"|"deals"|"market_reference"|"empty", ack, fields, choices, deals:[{listing_id, title, price, city, distance_km, condition, image, market_estimate, below_market_pct, reasons[], score}], market_refs:[{title, price, source_name, url, observed_at}]}, usage}`. Events: `answer{text}`, `skip{field?}`, `refine{text}`, `save{listing_id}`, `contact{listing_id}`.
 
+`session_id` is a top-level key of every response (Django creates it on the first step). `save` and `contact` return the **same `ui`** as before, plus `notice` (e.g. "Saved") and the updated `buyer.saved_ids` in `state`. `contact` never carries a phone number: the UI opens the existing consent reveal.
+
 ## 4. Provider-pluggable agents
 
 `agents/providers.py`: `get_llm(agent_name)` reads `AGENT_PROVIDER_<NAME>` (default `groq`) and `AGENT_MODEL_<NAME>`. Only Groq is implemented now. Adding NVIDIA or Gemini means a new adapter class plus a key from the client. **Ask ❓ the client before any new provider** (it needs a secret and may cost money). Every agent reports `usage.provider[agent]`, `tokens[agent]` and `timings_ms[agent]`.
