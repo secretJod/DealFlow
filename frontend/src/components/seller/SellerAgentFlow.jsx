@@ -31,7 +31,30 @@ const sourceHref = (s) => {
   const m = src.match(/^listing:(\d+)$/);
   return m ? `/listings/${m[1]}` : src;
 };
-const KIND = { listing: "DealFlow", web: "Web", web_used: "Web · used", web_new: "Web · new (reference)" };
+const KIND = { listing: "DealFlow", web: "Web", web_used: "Web · used", web_new: "Web · new (reference)", market: "Market data", kb: "Market data", market_used: "Market data", market_new: "Market data · new (reference)" };
+/** Which research path produced the proposal (knowledge base first, else live web). */
+const PATH_BADGE = {
+  kb: { label: "From our market data", icon: "tag" },
+  web: { label: "Searched the web now", icon: "search" },
+  mixed: { label: "Market data + web search", icon: "sparkles" },
+};
+const pathOf = (ui) => {
+  const p = String(ui.research_path || ui.path || ui.data_source || "").toLowerCase();
+  if (p.includes("kb") || p.includes("market") || p.includes("knowledge")) return p.includes("web") ? "mixed" : "kb";
+  if (p.includes("web")) return "web";
+  return null;
+};
+/** "Observed 3 Dec 2026" / "today" from an ISO date; "" when missing or invalid. */
+const observedLabel = (iso) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const days = Math.floor((Date.now() - d.getTime()) / 86400000);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  if (days < 30) return `${days} days ago`;
+  return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+};
 const hostOf = (href) => { try { return /^https?:/.test(href) ? new URL(href).hostname.replace(/^www\./, "") : ""; } catch { return ""; } };
 
 const RESEARCH_NODES = new Set(["plan_queries", "web_research", "extract_prices", "combine", "propose", "clarify"]);
@@ -291,7 +314,7 @@ function SellerAgentFlow({ mode, onExit }) {
               {error.retry && <Button size="sm" variant="secondary" onClick={error.retry}>Try again</Button>}
             </p>
           )}
-          {!busy && <StepInput ui={freeText ? { ...ui, type: "free_text" } : ui} node={node} input={input} setInput={setInput} onChoice={onChoice} onAnswer={answer} onSkip={() => send({ type: "skip" }, { echo: "Skip" })} onPhoto={onPhoto} onContact={onContact} field={step?.state?.pending_field} />}
+          {!busy && <StepInput ui={freeText ? { ...ui, type: "free_text" } : ui} node={node} input={input} setInput={setInput} onChoice={onChoice} onAnswer={answer} onSkip={() => send({ type: "skip" }, { echo: "I don't know" })} onPhoto={onPhoto} onContact={onContact} field={step?.state?.pending_field} />}
         </div>
       )}
     </div>
@@ -368,7 +391,7 @@ function StepInput({ ui, node, input, setInput, onChoice, onAnswer, onSkip, onPh
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); onAnswer(input); }}>
           <input autoFocus value={input} onChange={(e) => setInput(e.target.value)} aria-label="Your answer" placeholder={fields.length > 1 ? "e.g. Shine, about 15,000 km" : "Type your answer…"}
             className="h-10 flex-1 rounded-lg border border-border bg-surface px-3 text-sm" />
-          <Button type="button" variant="ghost" size="sm" onClick={onSkip}>Skip</Button>
+          <Button type="button" variant="ghost" size="sm" onClick={onSkip}>Don&apos;t know</Button>
           <Button type="submit" size="sm" disabled={!input.trim()}>Send</Button>
         </form>
       </div>
@@ -433,6 +456,11 @@ function Proposal({ ui, onChoice }) {
         <span className="flex items-center gap-1"><Icon name="sparkles" size={14} /> Price suggestion</span>
         <Badge tone={ui.confidence === "high" ? "success" : "brand"}>{ui.confidence} confidence</Badge>
       </div>
+      {PATH_BADGE[pathOf(ui)] && (
+        <p className="flex items-center gap-1 border-b border-border px-4 py-1.5 text-xs text-muted" data-research-path={pathOf(ui)}>
+          <Icon name={PATH_BADGE[pathOf(ui)].icon} size={12} /> {PATH_BADGE[pathOf(ui)].label}
+        </p>
+      )}
       <div className="p-4">
         <p className="text-xs text-muted">Suggested price</p>
         <p className="text-3xl font-extrabold text-fg">{formatPrice(ui.suggested)}</p>
@@ -457,7 +485,9 @@ function Proposal({ ui, onChoice }) {
               {ui.sources.slice(0, 8).map((s, i) => {
                 const href = sourceHref(s);
                 const label = s.title || hostOf(href) || "Source";
-                const meta = [s.year, s.km != null && `${Number(s.km).toLocaleString("en-IN")} km`, s.condition].filter(Boolean).join(" · ");
+                const seen = observedLabel(s.observed_at || s.date);
+                const meta = [s.year, s.km != null && `${Number(s.km).toLocaleString("en-IN")} km`, s.condition && (conditionLabel(s.condition) || s.condition),
+                  s.city, seen && `seen ${seen}`].filter(Boolean).join(" · ");
                 return (
                   <li key={i} className="flex items-start gap-2" data-source-kind={s.kind}>
                     <Badge>{KIND[s.kind] || s.kind || "Web"}</Badge>
@@ -465,7 +495,7 @@ function Proposal({ ui, onChoice }) {
                       {href.startsWith("/") ? <Link to={href} className="block truncate text-brand-600 hover:underline">{label}</Link>
                         : /^https?:/.test(href) ? <a href={href} target="_blank" rel="noopener noreferrer" className="block truncate text-brand-600 hover:underline">{label}</a>
                           : <span className="block truncate">{label}</span>}
-                      <span className="block truncate text-xs text-muted">{[hostOf(href), meta].filter(Boolean).join(" · ")}</span>
+                      <span className="block truncate text-xs text-muted">{[s.source_name || hostOf(href), meta].filter(Boolean).join(" · ")}</span>
                     </span>
                     {s.price != null && <span className="shrink-0 text-muted">{formatPrice(s.price)}</span>}
                   </li>
@@ -473,6 +503,9 @@ function Proposal({ ui, onChoice }) {
               })}
             </ul>
           </>
+        )}
+        {!ui.sources?.length && (
+          <p className="mt-4 text-xs text-muted">No comparable prices were found, so this is a rough estimate. Set your own price or retry with more details.</p>
         )}
         <div className="mt-4 flex flex-wrap gap-2">
           {(ui.options || []).map((o) => (
