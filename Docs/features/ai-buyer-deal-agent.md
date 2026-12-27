@@ -34,14 +34,9 @@ The broker rules are the same as the seller's (ADR 0003 §9): corrections overwr
 **Privacy:** the agent never sees phone numbers. Contact uses the existing reveal endpoint (login, consent, 10/hour). Saving creates a `SavedListing` (owner + listing, unique).
 
 ## 4. API
-`POST /api/buyer/step` with body `{session_id?, event}`. Events:
-- `answer{text}`
-- `skip{field?}`
-- `refine{text}`
-- `save{listing_id}`
-- `contact{listing_id}`
-
-The response is `{state, reply, ui, usage}`.
+`POST /api/buyer/step/` (login required, throttled), with body `{session_id?, event}`. Leaving out `session_id` starts a new session.
+Events: `start`, `answer{text}`, `skip{field?}`, `refine{text}`, `save{listing_id}`, `unsave{listing_id}`, `contact{listing_id}`.
+Response: `{session_id, state, reply, ui, notice, usage, request_id}`. Django drops any deal whose `listing_id` isn't a published listing, as a second guard against invented listings.
 
 | `ui.type` | Shows |
 |---|---|
@@ -50,7 +45,17 @@ The response is `{state, reply, ui, usage}`.
 | `market_reference` | `market_refs[]`: `title, price, source_name, url, observed_at` (not buyable) |
 | `empty` | Nothing matched; it says what to relax. It never shows dummy data. |
 
-Postman requests are added once the endpoint lands (issue #197).
+| Status | When |
+|---|---|
+| 400 `bad_request` | Unknown `event.type`, or saving your own listing |
+| 401 | No access token |
+| 404 `not_found` | Unknown or someone else's `session_id`, or a listing that isn't published |
+| 429 | Throttled |
+| 503 `ai_unavailable` / 504 `ai_timeout` | AI service down or slow. `session_id` is still returned, so the buyer can retry |
+
+**Saved listings:** `GET /api/buyer/saved/` returns `{results, count}` (published only). `DELETE /api/buyer/saved/{listing_id}/` returns 204.
+
+**Postman:** folder **Buyer deal agent**. It needs `accessToken` from the Auth (Google) folder and logs `usage.timings_ms` per agent.
 
 ## 5. QA checklist
 - [ ] Budget: no deal is above `budget_max × 1.1`. Without a budget, the agent asks for it (it's critical).
