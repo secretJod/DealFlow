@@ -115,7 +115,10 @@ function Navbar({ onOpenAssistant }) {
           <ThemeToggle />
           {isAuthenticated ? (
             <>
-              <div className="hidden sm:block">
+              <div className="hidden sm:flex sm:gap-2">
+                <Button to="/buy" size="sm" variant="secondary">
+                  <Icon name="search" size={16} /> Buy
+                </Button>
                 <Button to="/sell" size="sm">
                   <Icon name="plus" size={16} /> Sell
                 </Button>
@@ -159,6 +162,7 @@ function MobileMenu({ isAuthenticated, onOpenAssistant }) {
       </button>
       {isAuthenticated ? (
         <>
+          <Link to="/buy" className={item}><Icon name="search" size={18} /> Find me a deal</Link>
           <Link to="/sell" className={item}><Icon name="plus" size={18} /> Sell something</Link>
           <Link to="/profile" className={item}><Icon name="user" size={18} /> My listings</Link>
           <button type="button" onClick={() => logout().then(() => navigate("/"))} className={cn(item, "w-full text-left")}>
