@@ -1,7 +1,7 @@
 # Market price knowledge base (`market_price`)
 
 > **Status:** client requirement 2026-12-27: "remove our dummy listings, get real data … into our knowledge base; the agent uses either the web or the knowledge base." Docs issue #183.
-> The design source of truth is ADR 0003 (Architect). This page summarises it for the team and the client; if they differ, the ADR wins.
+> The design source of truth is [ADR 0005](../adr/0005-market-price-knowledge-base.md) (Architect), with the conversation in ADR 0003 §9. This page summarises it for the team and the client; if they differ, the ADR wins.
 
 ## 1. What it is and isn't
 - It's a table of **real observed market prices** from public pages, used **only** for price research.
@@ -29,7 +29,7 @@
 | Path | What happens |
 |---|---|
 | **Backfill** | `python manage.py ingest_market_prices --category bikes …` runs Tavily search + extract on public pages (OLX, BikeDekho, BikeWale, CarDekho, Cashify, Quikr …). An LLM pulls out structured rows, which are deduped by `source_url` and outlier-filtered. First categories: bikes, cars, phones, laptops, TVs, furniture. |
-| **Scheduled** | The same command runs on a schedule to refresh stale rows (the job is DevOps-owned). |
+| **Scheduled** | The same command runs on a cron (DevOps) to refresh rows and delete those older than 365 days. Backfill is capped by `--max-credits` (default **300/month**), so live sellers always keep ≥ 600 of the 900. |
 | **Flywheel** | Every live `web_research` result in the seller agent is **also written** to `market_price`, so the knowledge base grows with use and becomes future training data. |
 
 **Rules:**
@@ -44,9 +44,11 @@ flowchart LR
   KB -- no --> W[web_research via Tavily] --> S[(write rows to market_price)] --> P2["Proposal: 'Searched the web now'<br/>sources + dates"]
   L[own listings: published AND exact match only] -.-> P1 & P2
 ```
-- **Close match:** same brand + model, similar age and condition, same city or state.
-- **Fresh:** `observed_at` ≤ **30 days** ago. Older rows don't count toward N and are refreshed by the scheduled job.
-- `N` is a setting; the Architect sets the default in ADR 0003.
+- **Close match:** exact brand + model (normalised), year ±1 (or age ±12 months), and the same storage when stated. The embedding only ranks near-variants and never widens the search to other models.
+- **Enough:** `KB_MIN_MATCHES` (default **5**) used_asking rows, from ≥ 2 sources, with at least 2 in the same city or state.
+- **Fresh:** `observed_at` ≤ **30 days** ago for research. Rows are **kept 365 days**, then deleted by the cron.
+- **Retry always uses the web** (attempt ≥ 2 skips `kb_lookup`). If the web fails, KB rows are used anyway: path `kb_partial`, low confidence.
+- The proposal has `path: kb | web | kb_partial`. Each source is `{url, title, price, kind, source_name, observed_at}`.
 - The proposal says **which path** was used. Every data point shows its **source link and date**.
 
 ## 5. Checks (for QA)

@@ -130,6 +130,7 @@ credits_per_category = queries × 2 (advanced) + ceil(urls_extracted / 5) × 1 (
 example: 20 queries + 60 URLs extracted  →  40 + 12 = 52 credits
 initial backfill (6 categories)          →  ≈ 300 credits ≈ 1/3 of the 900-credit month
 ```
+- **Hard cap (ADR 0005):** `ingest_market_prices --max-credits` defaults to **300 per month**, so live research always keeps ≥ 600. The run log reports rows added, updated and dropped, credits used, and duration.
 - Backfill credits count against the **same** `SEARCH_MONTHLY_LIMIT` as live research. The real numbers come from the command's own summary (it should print credits used per category) and from `/api/internal/search-usage/` before and after.
 - Run the backfill **one category at a time** and record each one in `Docs/metrics/market-kb-results.md`: rows inserted, duplicates skipped, outliers dropped, rows rejected for PII, credits.
 - The scheduled refresh's monthly credits = (refresh queries per run × 2 + extract) × runs per month, recorded the same way.
@@ -137,7 +138,7 @@ initial backfill (6 categories)          →  ≈ 300 credits ≈ 1/3 of the 900
 ### 9.2 Latency: KB path vs web path
 | Path | How it's identified | Target (proposed) | Measured p50 / p95 |
 |---|---|---|---|
-| KB ("From our market data") | `kb_lookup` in `usage.timings_ms`, `usage.tavily_credits = 0` | ≤ **3 s** to proposal | not measured yet |
-| Web ("Searched the web now") | `web_research` in `usage.timings_ms` | < 15 s (ADR §8.4) | not measured yet |
+| KB ("From our market data") | `proposal.path = kb`, `usage.timings_ms.kb_lookup`, `usage.tavily_credits = 0` | < **3 s** to proposal (ADR 0005) | not measured yet |
+| Web ("Searched the web now") | `proposal.path = web` (`kb_partial` is reported separately) | < 15 s (ADR §8.4) | not measured yet |
 
 **Method:** the Honda Shine, Mumbai example plus 9 more, run once with an empty KB (web path, which also writes rows), then again (KB path). Report the KB hit rate, the credits saved (web run minus KB run), and p50/p95 for each path.
