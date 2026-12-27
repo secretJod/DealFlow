@@ -35,6 +35,7 @@ MAX_QUERIES = 4
 CACHE_TTL = float(os.getenv("SEARCH_CACHE_TTL_HOURS", "24")) * 3600
 CACHE_MAX = 512
 BUDGET_EXHAUSTED = "web budget exhausted"
+BUDGET_UNAVAILABLE = "web search temporarily unavailable"
 NO_PROVIDER = "web search not configured"
 
 
@@ -151,7 +152,10 @@ def fetch_pages(queries: list[str], include_domains: list[str] | None = None, *,
     usage["cached_queries"] = len(queries) - len(paid)
     cost = len(paid) * search_credits(depth)
     if cost and not budget.reserve(cost):
-        return WebPages([], [BUDGET_EXHAUSTED], usage)
+        err = getattr(budget, "last_error", None)
+        if err:
+            usage["errors"].append(f"budget: {err}")
+        return WebPages([], [BUDGET_UNAVAILABLE if err else BUDGET_EXHAUSTED], usage)
     usage["tavily_credits"] += cost
     usage["web_queries"] = len(paid)
 

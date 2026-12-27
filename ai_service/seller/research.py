@@ -6,6 +6,7 @@ plus sources. All numbers come from this module; the LLM only explains them.
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import statistics
@@ -19,6 +20,7 @@ import requests
 
 WEB_TIMEOUT = float(os.getenv("SEARCH_TIMEOUT_SECONDS", "4"))
 COMPARABLES_TIMEOUT = float(os.getenv("COMPARABLES_TIMEOUT_SECONDS", "3"))
+log = logging.getLogger(__name__)
 CACHE_TTL = float(os.getenv("SEARCH_CACHE_TTL_HOURS", "24")) * 3600
 CACHE_MAX = 512
 MIN_PRICE, MAX_PRICE = 100, 100_000_000
@@ -415,13 +417,22 @@ class DjangoBudget:
         self.http, self.timeout = http, timeout
 
     def reserve(self, calls):
+        """True = allowed. False with last_error=None = a real refusal (limit reached); False with
+        last_error set = the counter couldn't be reached (fail closed, but say "temporarily unavailable")."""
+        self.last_error = None
         headers = {}
         if os.getenv("INTERNAL_API_TOKEN"):
             headers["Authorization"] = f"Bearer {os.environ['INTERNAL_API_TOKEN']}"
         try:
             r = self.http(self.url, json={"calls": calls}, headers=headers, timeout=self.timeout)
-            return r.status_code == 200 and bool(r.json().get("allowed"))
-        except Exception:
+            if r.status_code != 200:
+                self.last_error = f"http_{r.status_code}"
+                log.warning("search budget: counter returned HTTP %s", r.status_code)
+                return False
+            return bool(r.json().get("allowed"))
+        except Exception as exc:
+            self.last_error = type(exc).__name__
+            log.warning("search budget: counter unreachable (%s)", self.last_error)
             return False
 
 

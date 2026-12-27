@@ -120,3 +120,20 @@ def test_tavily_client_request_shape():
     assert body["max_results"] == 5 and body["include_domains"] == ["olx.in"] and timeout == W.TIMEOUT
     assert headers["Authorization"] == "Bearer k" and len(res[0]["content"]) == W.PAGE_MAX
     assert cl.extract(["u"]) == {"u": "page"}
+
+
+def test_unreachable_budget_counter_is_not_reported_as_exhausted():
+    from seller.research import DjangoBudget
+
+    def down(*a, **k):
+        raise ConnectionError
+    b = DjangoBudget("http://x", http=down)
+    out = W.fetch_pages(["q"], client=FakeClient({"q": [page("a", "₹1")]}), budget=b, cache=W.TTLCache())
+    assert out.missing == [W.BUDGET_UNAVAILABLE] and out.usage["errors"] == ["budget: ConnectionError"]
+
+    class Refused:
+        status_code = 200
+        def json(self): return {"allowed": False}
+    b = DjangoBudget("http://x", http=lambda *a, **k: Refused())
+    out = W.fetch_pages(["q"], client=FakeClient(), budget=b, cache=W.TTLCache())
+    assert out.missing == [W.BUDGET_EXHAUSTED]

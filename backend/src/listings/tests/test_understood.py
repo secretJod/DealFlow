@@ -64,3 +64,14 @@ class CreditWeightedBudgetTests(TestCase):
     def test_tavily_max_monthly_alias(self):
         with mock.patch.dict(os.environ, {"SEARCH_MONTHLY_LIMIT": "", "TAVILY_MAX_MONTHLY": "3"}):
             self.assertEqual(self.call(2).data["limit"], 3)
+
+
+class UnderstoodFactsTests(TestCase):
+    def test_numbers_from_understood_and_age_in_years_are_seller_facts(self):
+        from django.contrib.auth.models import User
+        from src.listings.ad_facts import invented_numbers
+        u = User.objects.create_user("carol")
+        lst = Listing(owner=u, title="Honda Shine", age_months=24,
+                      understood={"km": 18000, "year": 2023, "variant": "125cc", "defects": ["2 small dents"]})
+        self.assertEqual(invented_numbers(lst, "Honda Shine 125cc, 2023", "2 years old, 18,000 km, 2 small dents"), set())
+        self.assertEqual(invented_numbers(lst, "Honda Shine", "only 9,000 km"), {"9000"})

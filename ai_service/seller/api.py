@@ -27,9 +27,13 @@ def get_graph():
             if _graph is None:
                 saver, _pool = workflow.make_checkpointer()
                 has_llm = bool(os.getenv("GROQ_API_KEY"))
+                agent = None
+                if os.getenv("SELLER_RESEARCH_AGENT", "1") != "0":   # ADR 0003 §8 (client requirement 2026-12-27)
+                    from .agent.llm import groq_json
+                    agent = workflow.Agent(llm_json=groq_json if has_llm else None)
                 _graph = workflow.build_graph(
                     saver, llm=llm.groq_proposal if has_llm else None,
-                    writer=ad_writer.groq_writer if has_llm else None)
+                    writer=ad_writer.groq_writer if has_llm else None, agent=agent)
     return _graph
 
 
