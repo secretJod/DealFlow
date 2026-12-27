@@ -3,7 +3,8 @@ import { createListing } from "./listings";
 
 /*
  * Seller Assistant API (Phase 2A). PROPOSED CONTRACT — mocked in the browser
- * until the backend/AI PRs land. Set VITE_SELLER_MOCK=false to use the real API.
+ * for local UI work only: set VITE_SELLER_MOCK=true in dev. The real backend is the default,
+ * and production builds never use the mock.
  *
  *   POST  /api/listings/drafts/ · PATCH /api/listings/drafts/<id>/   (contact numbers: form field → draft only)
  *   POST  /api/listings/drafts/<id>/research-attempts/  → AI Estimate (ADR 0003), 429 after 3
@@ -20,12 +21,29 @@ import { createListing } from "./listings";
  * Errors: 429 { error: { code: "research_limit", … } } once 3 attempts are used.
  */
 export const MAX_RESEARCH_ATTEMPTS = 3;
-export const CONDITIONS = ["New", "Like new", "Good", "Fair", "For parts"];
-const USE_MOCK = import.meta.env.VITE_SELLER_MOCK !== "false";
+// Backend choices (Listing.condition): value = what the API accepts, label = what the seller sees.
+export const CONDITIONS = [
+  { value: "new", label: "New" },
+  { value: "like_new", label: "Like new" },
+  { value: "good", label: "Good" },
+  { value: "fair", label: "Fair" },
+  { value: "poor", label: "For parts" },
+];
+const BY_VALUE = Object.fromEntries(CONDITIONS.map((c) => [c.value, c.label]));
+/** "like_new" → "Like new" (unknown values pass through). */
+export const conditionLabel = (v) => BY_VALUE[v] || v || "";
+/** "Like new" / "like_new" / "LIKE NEW" → "like_new"; anything else → "". */
+export const toConditionValue = (v) => {
+  const s = String(v || "").trim().toLowerCase();
+  return CONDITIONS.find((c) => c.value === s || c.label.toLowerCase() === s)?.value || "";
+};
+// Mock only when asked for, and never in a production build.
+const USE_MOCK = !import.meta.env.PROD && import.meta.env.VITE_SELLER_MOCK === "true";
+export const SELLER_MOCK = USE_MOCK;
 
 // ── Mock research node ────────────────────────────────────────────────────
 const BASE_PRICES = { Electronics: 18000, Vehicles: 45000, Furniture: 9000, Fashion: 1500, Properties: 2500000 };
-const CONDITION_FACTOR = { New: 0.9, "Like new": 0.78, Good: 0.62, Fair: 0.45, "For parts": 0.2 };
+const CONDITION_FACTOR = { new: 0.9, like_new: 0.78, good: 0.62, fair: 0.45, poor: 0.2 };
 const round = (n) => (n >= 100000 ? Math.round(n / 1000) * 1000 : Math.round(n / 100) * 100);
 
 async function mockResearch(draft, attempt) {
@@ -48,7 +66,7 @@ async function mockResearch(draft, attempt) {
     confidence: attempt === 1 ? "medium" : "high",
     reasons: [
       `Similar ${draft.category?.toLowerCase() || "items"} on DealFlow sold between ${round(mid * 0.8).toLocaleString("en-IN")} and ${round(mid * 1.2).toLocaleString("en-IN")}.`,
-      `"${draft.condition || "Used"}" condition typically sells at about ${Math.round(factor * 100)}% of the new price.`,
+      `"${conditionLabel(draft.condition) || "Used"}" condition typically sells at about ${Math.round(factor * 100)}% of the new price.`,
       draft.location ? `Demand in ${draft.location} is in line with the national average.` : "Pricing in the middle of the range usually sells within 2 weeks.",
     ],
     sources: [
@@ -124,7 +142,7 @@ export async function publishListing(draft) {
     category: draft.category,
     description: draft.text_source === "ai" || draft.text_source === "edited"
       ? draft.description.trim()
-      : [draft.description?.trim(), draft.condition ? `Condition: ${draft.condition}` : ""].filter(Boolean).join("\n\n"),
+      : [draft.description?.trim(), draft.condition ? `Condition: ${conditionLabel(draft.condition)}` : ""].filter(Boolean).join("\n\n"),
     text_source: draft.text_source || "original",
     ai_title: draft.ai_title || undefined,
     ai_description: draft.ai_description || undefined,
@@ -154,21 +172,21 @@ const sentence = (t) => { const x = t.trim().replace(/\s+/g, " "); return x ? x[
 /* Mock write_ad: rephrases only what the seller gave us. Variant changes the wording on rewrite. */
 async function mockWriteAd(d, variant) {
   await new Promise((r) => setTimeout(r, 900));
-  const title = cap(`${d.title}${d.condition && !/new|good|fair/i.test(d.title) ? ` (${d.condition})` : ""}`).slice(0, 70);
+  const title = cap(`${d.title}${d.condition && !/new|good|fair/i.test(d.title) ? ` (${conditionLabel(d.condition)})` : ""}`).slice(0, 70);
   const openers = [
-    `Selling my ${d.title.trim()} in ${d.condition?.toLowerCase() || "used"} condition.`,
+    `Selling my ${d.title.trim()} in ${conditionLabel(d.condition).toLowerCase() || "used"} condition.`,
     `Up for grabs: ${d.title.trim()}, well looked after and ready for a new owner.`,
     `${cap(d.title)} available for pickup in ${d.location?.trim() || "my city"}.`,
   ];
   const bullets = [
     d.category && `Category: ${d.category}`,
-    d.condition && `Condition: ${d.condition}`,
+    d.condition && `Condition: ${conditionLabel(d.condition)}`,
     d.location && `Pickup: ${d.location.trim()}`,
     d.photoCount ? `Photos: ${d.photoCount}` : null,
   ].filter(Boolean);
   const description = [openers[(variant - 1) % 3], d.description ? sentence(d.description) : "",
     bullets.map((b) => `• ${b}`).join("\n"),
-    `Condition note: ${d.condition ? `described by the seller as "${d.condition}".` : "please ask the seller."} Happy to answer questions.`]
+    `Condition note: ${d.condition ? `described by the seller as "${conditionLabel(d.condition)}".` : "please ask the seller."} Happy to answer questions.`]
     .filter(Boolean).join("\n\n");
   return { ai_title: title, ai_description: description, _mock: true };
 }
@@ -232,3 +250,31 @@ export function normalizePhone(input) {
 }
 
 export const formatPhone = (e164) => (e164 ? `${e164.slice(0, 3)} ${e164.slice(3, 8)} ${e164.slice(8)}` : "");
+
+// ── LangGraph seller agent (ADR 0003, Architect contract 2026-12-25) ─────────
+// Every seller step goes through POST /api/seller/step. Research is automatic; publish
+// only via POST /api/listings/drafts/<id>/publish/ (never POST /api/listings/ here).
+export async function sellerStep(draftId, event) {
+  const { data } = await api.post("/api/seller/step", { ...(draftId ? { draft_id: draftId } : {}), event });
+  return data;
+}
+/** Photo: multipart PATCH on the draft (the graph only gets photos_saved{count}). */
+export async function saveDraftPhoto(draftId, file) {
+  const form = new FormData();
+  form.append("image", file);
+  const { data } = await api.patch(`/api/listings/drafts/${draftId}/`, form);
+  return data;
+}
+/** Contact: the number goes to the draft only, never into a step event. */
+export async function saveDraftContact(draftId, { phone, whatsapp }) {
+  const { data } = await api.patch(`/api/listings/drafts/${draftId}/`, { contact_consent: true, phone, ...(whatsapp ? { whatsapp } : {}) });
+  return data;
+}
+export async function publishDraft(draftId) {
+  const { data } = await api.post(`/api/listings/drafts/${draftId}/publish/`, {});
+  return data;
+}
+// Resume after reload: only the draft id and path (no personal data, no token).
+const RESUME_KEY = "df-seller-draft";
+export const loadSellerResume = () => { try { return JSON.parse(sessionStorage.getItem(RESUME_KEY)) || null; } catch { return null; } };
+export const saveSellerResume = (v) => { try { if (v) sessionStorage.setItem(RESUME_KEY, JSON.stringify(v)); else sessionStorage.removeItem(RESUME_KEY); } catch { /* ignore */ } };

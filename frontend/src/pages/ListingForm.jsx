@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { createListing, getListing, updateListing, errorMessage, CATEGORIES, CITIES } from "../api/listings";
-import { CONDITIONS, normalizePhone } from "../api/seller";
+import { CONDITIONS, conditionLabel, normalizePhone, toConditionValue } from "../api/seller";
 import { mediaUrl } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { formatPrice } from "../lib/format";
@@ -59,7 +59,7 @@ function ListingForm() {
     getListing(id, { signal: controller.signal })
       .then((l) => {
         if (username && l.owner && l.owner !== username) return setLoad("forbidden");
-        setValues({ ...EMPTY, title: l.title || "", category: l.category || "", condition: l.condition || "", description: l.description || "", price: String(Number(l.price) || ""), location: l.location || "", contact_consent: Boolean(l.has_phone), has_existing_phone: Boolean(l.has_phone) });
+        setValues({ ...EMPTY, title: l.title || "", category: l.category || "", condition: toConditionValue(l.condition), description: l.description || "", price: String(Number(l.price) || ""), location: l.location || "", contact_consent: Boolean(l.has_phone), has_existing_phone: Boolean(l.has_phone) });
         setPreview(l.image_url || l.image ? mediaUrl(l.image_url || l.image) : "");
         setLoad("ready");
       })
@@ -121,6 +121,8 @@ function ListingForm() {
       navigate(`/listings/${saved?.id ?? id}`, { replace: true });
     } catch (err) {
       const status = err.response?.status;
+      const conditionError = err.response?.data?.condition?.[0];
+      if (conditionError) setErrors((x) => ({ ...x, condition: conditionError }));
       toast.error(
         status === 401 ? "Your session expired. Please log in again." : status === 403 ? "You can only edit your own listings." : errorMessage(err, "Couldn't save your listing."),
       );
@@ -174,7 +176,7 @@ function ListingForm() {
               </Select>
               <Select label="Condition" required value={values.condition} onChange={set("condition")} error={errors.condition}>
                 <option value="">Choose condition</option>
-                {CONDITIONS.map((c) => <option key={c} value={c}>{c}</option>)}
+                {CONDITIONS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
               </Select>
               <Textarea label="Description" required rows={5} value={values.description} onChange={set("description")} error={errors.description} hint="Condition, age, what's included, reason for selling." />
             </>
@@ -241,7 +243,7 @@ function ListingForm() {
             <div className="overflow-hidden rounded-xl border border-border">
               {preview && <img src={preview} alt="" className="aspect-[16/9] w-full object-cover" />}
               <dl className="divide-y divide-border text-sm">
-                {[["Title", values.title], ["Category", values.category], ["Condition", values.condition], ["Price", formatPrice(values.price)], ["City", values.location], ["Contact", values.contact_consent ? `Phone shown to logged-in buyers${values.whatsapp_same || values.whatsapp ? " · WhatsApp" : ""}` : "Hidden"], ["Description", values.description]].map(([k, v]) => (
+                {[["Title", values.title], ["Category", values.category], ["Condition", conditionLabel(values.condition)], ["Price", formatPrice(values.price)], ["City", values.location], ["Contact", values.contact_consent ? `Phone shown to logged-in buyers${values.whatsapp_same || values.whatsapp ? " · WhatsApp" : ""}` : "Hidden"], ["Description", values.description]].map(([k, v]) => (
                   <div key={k} className="grid grid-cols-3 gap-3 px-4 py-3">
                     <dt className="text-muted">{k}</dt>
                     <dd className="col-span-2 whitespace-pre-wrap break-words text-fg">{v}</dd>
