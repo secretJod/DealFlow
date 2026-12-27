@@ -1,6 +1,7 @@
 # Google Sign-In + rotating refresh cookie
 
 > **Status:** client decision 2026-12-24. The source of truth is ADR 0004 (Architect), and this page follows it. If the two disagree, the ADR wins; please open an issue.
+> Exact request/response shapes and error codes: [`Docs/api/auth.md`](../api/auth.md) (from the Backend PR #155, matches the code).
 > This page replaces the hands-on guide `GOOGLE_AUTH_GUIDE.md` on branch `feat/google-auth-guide`.
 > Docs issue: #148.
 
@@ -46,7 +47,7 @@ sequenceDiagram
   D-->>R: 200 {access} (or 401 → show "Continue with Google")
   U->>R: Logout
   R->>D: POST /api/auth/logout/
-  D-->>R: 205/200, refresh token blacklisted, cookie cleared
+  D-->>R: 204, refresh token blacklisted, cookie cleared
 ```
 
 **Frontend rules.** One shared axios client with `withCredentials: true`. Its 401 interceptor calls `/api/auth/refresh/` **once**, then retries the request. If the refresh also fails, the user is signed out. There are no `localStorage.access_token` reads anywhere (`chat.js`, `listings.js`, `seller.js`).
@@ -85,7 +86,7 @@ Until the client supplies the ID, the backend tests mock Google (`verify_oauth2_
 ## 5. Check that it works
 | Check | Expected |
 |---|---|
-| Sign in | You land signed in. DevTools → Application → Cookies shows `refresh` (HttpOnly ✓, Path `/api/auth/`). |
+| Sign in | You land signed in. DevTools → Application → Cookies shows `df_refresh` (HttpOnly ✓, Path `/api/auth/`). |
 | No token in storage | Local Storage and Session Storage contain **no** `access_token` or `refresh_token` |
 | Reload the page | You're still signed in (a silent `POST /api/auth/refresh/` on load) |
 | After 15 min | The next API call gets 401, refresh is called, the call is retried, and the user notices nothing |
@@ -98,5 +99,6 @@ Until the client supplies the ID, the backend tests mock Google (`verify_oauth2_
 | `origin_mismatch`, or the button doesn't render | Add the exact origin (scheme + host + port) under Authorized JavaScript origins. Changes can take a few minutes. |
 | 401 on `/api/auth/google/` | Backend `GOOGLE_CLIENT_ID` ≠ frontend `VITE_GOOGLE_CLIENT_ID`, the system clock is wrong, or the Google email isn't verified |
 | Signed out after every reload in prod | The cookie isn't `Secure`, or Django thinks the request is http. Behind cloudflared, `X-Forwarded-Proto: https` must reach Django (`SECURE_PROXY_SSL_HEADER`), and the Host must be in `ALLOWED_HOSTS`. |
+| 403 `bad_origin` on refresh/logout | The request's `Origin` (or `Referer`) isn't in `CORS_ALLOWED_ORIGINS`. That list is `PUBLIC_ORIGIN`, plus localhost:5173/4173 in DEBUG. Postman needs the `Origin` header (`frontendOrigin` variable). |
 | Refresh works locally but not in prod | CORS is missing `PUBLIC_ORIGIN` with `CORS_ALLOW_CREDENTIALS`, or the frontend calls a different site than the cookie's |
 | "Access blocked: app not verified / not a test user" | The consent screen is in Testing. Add the user as a test user, or publish the app. |
