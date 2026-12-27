@@ -5,6 +5,7 @@ from src.listings.models import Listing
 from src.listings.search import filtered_listings, hybrid_search
 
 MAX_ROWS = 30
+OVERFETCH = 100   # owner/condition/price filters run after retrieval: fetch the retriever's full candidate set
 BUDGET_SLACK = Decimal("1.1")
 CONDITION_ORDER = ["poor", "fair", "good", "like_new", "new"]
 
@@ -45,9 +46,9 @@ def search(q="", *, category=None, budget_min=None, budget_max=None, condition_m
 
     if (q or "").strip():
         # over-fetch: owner/condition filters run after fusion
-        pairs = hybrid_search(q.strip(), limit=limit * 3, **filters)
+        pairs = hybrid_search(q.strip(), limit=OVERFETCH, **filters)
     else:
-        qs = filtered_listings(**filters).order_by("-created_at")[: limit * 3]
+        qs = filtered_listings(**filters).order_by("-created_at")[:OVERFETCH]
         pairs = [(lst, 0.0) for lst in qs]
     rows = [row(lst, s, city, request) for lst, s in pairs if keep(lst)]
     return rows[:limit]
