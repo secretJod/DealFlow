@@ -81,3 +81,41 @@ The scripts (`seller_research.js`, `seller_eval.py`, `seller_queries.json`) get 
 - If the client provides a separate Tavily key for benchmarks, use it so benchmark runs never use up production's 900 cap.
 - Also run once with `SEARCH_PROVIDER=none`, so the comparables-only fallback gets its own latency and accuracy numbers.
 - Never put real seller phone numbers in the test set. The Ad Builder contact fields use `+919999999999`-style test numbers.
+
+## 8. Research agent ("Help me sell", ADR 0003 §8, client requirement 2026-12-27)
+> Status: **plan**, issue #170. It supersedes §2–§5 for the help path. The comparables-first estimate fields above still apply to the `self` path only.
+
+### 8.1 Fields read (every turn, per ADR §8.4)
+| Field | Meaning |
+|---|---|
+| `usage.timings_ms.{understand, clarify, plan_queries, web_research, extract_prices, combine, propose}` | ms per node, for the nodes that ran this turn |
+| `usage.tavily_credits` | credits spent this turn (cache hits = 0). The Django counter `SEARCH_MONTHLY_LIMIT` (listings/search_usage.py) **will count credits** (not calls), with the same math as §8.3, once Backend's credit-weighting PR [#174](https://github.com/secretJod/DealFlow/pull/174) lands. Until then it counts calls |
+
+**Proposal latency** = the sum of `timings_ms` over the turns from the last seller input (the free text or the clarify answer) to the `price_proposal`. **The seller's thinking time at `clarify` is excluded.**
+
+### 8.2 Targets (ADR §8.4)
+| Node | Budget | Measured p50 / p95 |
+|---|---|---|
+| understand | ≤ 1.5 s | not measured yet |
+| plan_queries | ≤ 1 s | not measured yet |
+| web_research (parallel) | ≤ 8 s | not measured yet |
+| extract_prices (parallel) | ≤ 3 s | not measured yet |
+| combine | < 50 ms | not measured yet |
+| **Total to proposal** | **< 15 s** (p95) | not measured yet |
+
+Also tracked: cache-hit rate, the share of proposals with ≥ 1 web source (target 100% while under budget), clarify questions per draft (≤ 2), extraction accuracy on the 10 free-text cases (target 10/10), and price accuracy (MAPE / range coverage, as in §4).
+
+### 8.3 Credits per proposal
+Tavily prices (verify on the day of measurement on Tavily's pricing page): search `advanced` = **2 credits**; `/extract` basic = **1 credit per 5 successful URLs**. `include_raw_content` adds no credits.
+```
+credits_per_attempt  = 2 × uncached_queries (2–4)  +  1 if /extract was needed (top 3 URLs)
+worst_case_attempt   = 2 × 4 + 1 = 9 credits          typical (3 queries, raw content OK) = 6
+worst_case_listing   = 3 attempts × 9 = 27 credits
+proposals_per_month  = SEARCH_MONTHLY_LIMIT ÷ mean(usage.tavily_credits per proposal)   # 900 ÷ 6–9 ≈ 100–150
+```
+This is about **5–9× the old basic-depth plan** (≤ 2 credits per proposal, ≈ 450+ proposals/month). That's the price of always searching at advanced depth on the help path.
+
+### 8.4 How to run
+1. Unit/fixture: `pytest ai_service/seller/agent` (the mocked Tavily + Groq fixtures from ADR §8.6) proves `timings_ms` is present on every turn. It costs 0 credits.
+2. Live: the bike example plus 9 more of the free-text cases (bike, phone, laptop, sofa; Hinglish/typos), **once each, sequentially, cold cache**, then the same 10 again **warm** (all cache hits, so it should be ≈ 0 credits). A script (`seller_agent_eval.py`, added once the endpoint merges) reads `usage.timings_ms` and `usage.tavily_credits` from each turn and writes `Docs/metrics/seller-agent-results.md`.
+3. Budget for one live run: 10 cold proposals × ≤ 9 = **≤ 90 credits** (10% of the 900 month). Record `/api/internal/search-usage/` `used` before and after.

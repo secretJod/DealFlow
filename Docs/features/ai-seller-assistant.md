@@ -65,50 +65,57 @@ This runs on **both paths**, after the fields are validated and before the previ
 
 The response carries `ad_text {ai_title, ai_description, text_source, publish_title, publish_description}`. Django stores `ai_title`, `ai_description` and `text_source` on the draft and publishes `publish_title` / `publish_description` (#108).
 
-## 3. Path B: Research → proposal loop
+## 3. Path B: "Help me sell", a web-research agent (client requirement 2026-12-27)
+
+> The seller types **one free-text message**. The agent understands it, asks only what's critical, researches the web (search **and** reading the pages), and proposes a price with its reasons and source links. It's built as LangGraph nodes inside the existing seller graph, using LangGraph, Tavily and Groq (all client decisions). The design is [ADR 0003 §8](../adr/0003-ai-seller-assistant.md) (Architect), and this section follows it; if they differ, the ADR wins. Docs issue: #170.
+
+**Example.** The seller types "my bike honda 2 years old some scratch mumbai". The agent replies with "Here's what I understood: Bike · Honda · ~2 years · good, cosmetic scratches · Mumbai", then asks "Which Honda model: Shine, Unicorn, Activa, SP 125? And roughly how many km?" The seller answers "shine, 18000 km". The agent searches the web, reads 3–5 pages, and proposes a range, a suggested price and a confidence level, with 3–5 reasons and the links.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Describe: "Help me sell"
-    Describe --> Researching: seller describes product
-    Researching --> Proposal: research node returns price + range + sources
-    Researching --> ResearchFailed: no usable data / timeout
-    ResearchFailed --> Describe: retry (counts as a try)
-    ResearchFailed --> AdBuilder: set my own price
-    Proposal --> AdBuilder: Approve (price pre-filled)
-    Proposal --> Describe: Reject → Retry (tries left > 0)
-    Proposal --> AdBuilder: Reject → Set my own details
-    Describe --> AdBuilder: 3 tries used → only self-pricing offered
-    AdBuilder --> WriteAd: fields valid
-    WriteAd --> Preview: AI text (or original on fallback)
-    Preview --> WriteAd: rewrite (max 3)
-    Preview --> Preview: use AI text / keep original / edit text
-    Preview --> AdBuilder: edit a field
+    [*] --> Understand: free text ("Help me sell")
+    Understand --> Clarify: price-critical field missing
+    Understand --> PlanQueries: nothing critical missing
+    Clarify --> Understand: seller answers (≤ 2 questions total)
+    PlanQueries --> WebResearch: 2–4 queries (+ 1 new-price query)
+    WebResearch --> ExtractPrices: page text (Tavily advanced + raw content / extract)
+    ExtractPrices --> Combine: used prices + new-price reference, outliers removed
+    Combine --> Propose: low/suggested/high, confidence, missing[]
+    Propose --> Proposal: range + confidence + reasons + sources
+    Proposal --> AdBuilder: Approve (price + understood details pre-filled)
+    Proposal --> PlanQueries: Retry → NEW/broader queries (tries left > 0)
+    Proposal --> AdBuilder: Set my own price
+    AdBuilder --> WriteAd
+    WriteAd --> Preview
     Preview --> Published: seller clicks Publish
     Published --> [*]
 ```
 
-**Research node inputs → output**
+| Node | Type | What it does | Rules |
+|---|---|---|---|
+| `understand` | LLM, JSON schema | Extracts `category, brand, model, variant, year/age, km/usage, condition, defects[], city, accessories[]` from any phrasing (Hinglish, typos). For example, "some scratch" becomes condition=good, defects=[cosmetic scratches]. | Stored in draft state and shown as an editable **"Here's what I understood"** card. Missing values are `null`, never guessed. |
+| `clarify` | interrupt | Asks **at most 2 questions in 1 turn**, only for null fields in `CRITICAL`: vehicle → model, km; phone → model, storage; laptop/other → model. Answers go back through `understand` (merge-only). The seller can skip. | Never asks for something the seller already said. Skipped when nothing critical is missing. |
+| `plan_queries` | LLM | 2–4 specific queries, e.g. "Honda Shine 2023 used price Mumbai", plus **one new-price query** for depreciation | Uses `include_domains` for Indian marketplaces/reviews when the category fits (OLX, BikeDekho, BikeWale, CarDekho, Cashify, Quikr). A retry **must** produce different or broader queries. |
+| `web_research` | Tavily | `search_depth="advanced"` + `include_raw_content` (or `/extract` on the top 3–5 URLs). This is the "crawl". Queries run **in parallel**. | 24 h cache per query. Monthly budget guard (`SEARCH_MONTHLY_LIMIT` (900 credits)). The Help path **always** searches the web (no `enough_comparables` skip). |
+| `extract_prices` | LLM | Pulls concrete prices from the page text, each with URL, title and any stated year/km/condition | New / on-road prices are **not** in the used set; they're used only as the depreciation reference. A price is accepted only if the number literally appears in the page text (anti-hallucination). Outliers: outside 1.5×IQR (≥ 4 points), or outside 0.4×–2.5× the median. |
+| `combine` | Python, no LLM | Merges web prices with **published, exact-match** DealFlow listings and adjusts for age, condition (like_new 1.0 · good 0.92 · fair 0.82 · poor 0.6), km band and city | low/suggested/high = P25/median/P75. Confidence: high ≥ 5 points from 2+ sources, medium 3–4, low < 3 |
+| `propose` | LLM phrases only | Renders the estimate. **The numbers come from `combine`**, not the LLM | Output: low–suggested–high, a confidence level, 3–5 reasons that use the seller's details ("2 years old, minor scratches → about 8% below a clean example"), and clickable sources. If the data is thin, it says **exactly what's missing**. "Not enough data" alone isn't allowed. |
 
-| Source | What | Notes |
-|---|---|---|
-| (a) DealFlow comparables | pgvector + full-text hybrid search over live listings (same retriever as #18), filtered by category | Gives listing IDs, which are shown as sources |
-| (b) Live web prices | **Tavily Search API** (`SEARCH_PROVIDER=tavily`, `TAVILY_API_KEY`, `basic` depth = 1 credit) for new and used market prices. **Skipped** when comparables already give ≥ `COMPARABLES_ENOUGH` (5) priced matches | **Only the product description is sent**, never PII (§4.3). Exa, Serper and Brave are possible future providers behind the same `SearchProvider` interface (no code today) |
-| (c) Price model | the #24/#25 model once it exists | Optional until it ships |
+**Retry rules:** the 3 tries per draft are unchanged. Django enforces the cap (`429` from `/research-attempts/`) and the graph checks it again. Each retry re-runs `plan_queries` with different or broader queries, so it never returns the same result set.
 
-**Proposal shown to the seller:** suggested price, a low–high range, 2–4 reasons ("3 similar iPhone 13s in Pune listed at ₹38k–₹44k", "new price ₹59,900 on retailer X"), and **clickable sources** (DealFlow listing cards and web URLs). It also shows the tries left, e.g. "Try 2 of 3".
+**Ad writer:** `write_ad` gets the **full understood details** (model, age, km, condition, defects, accessories, city), not just the title, so the description is rich. The no-new-facts rule (§2.1) still applies, checked against those details.
 
-**Retry rules:** the 3 tries are **per draft listing** (`research_attempts` on the draft). A retry sends the seller's extra details along with the earlier description. After 3 tries the UI shows only "Set my own price". Django enforces the cap (`429` from `/research-attempts/`), and the agent graph checks it again, so the UI isn't the only guard.
+**Privacy:** only product details go to Groq and Tavily. Contact numbers, names and emails never do (§4.3).
 
-**Web search budget (Tavily guardrails):**
+**Web search budget (Tavily guardrails, Help path):**
 | Guardrail | Value |
 |---|---|
-| Comparables first | Tavily is called only if `/api/search` finds < 5 priced matches |
-| Cache | 24 h, keyed on provider + normalised query. Cache hits cost nothing |
-| Calls per research attempt | ≤ 2 (used price + new price), so ≤ 6 credits per listing |
-| Monthly cap | `SEARCH_MONTHLY_LIMIT=900` (under Tavily's 1,000 free credits). Once it's reached, research uses **comparables only** and the proposal says so |
-| Per-user cap | `SELLER_RESEARCH_DAILY=10` research calls per day |
-| Depth | `basic` (1 credit). `advanced` (2 credits) only via `TAVILY_SEARCH_DEPTH=advanced` |
+| Depth | `advanced` (2 credits per search) with raw content. If `/extract` is used instead, it's billed separately (see the [measurement plan](../metrics/seller-assistant-plan.md#5-cost-formula)) |
+| Queries per attempt | 2–4 used-price queries + 1 new-price query, in parallel |
+| Cache | 24 h per normalised query. Cache hits cost 0 credits |
+| Monthly cap | `SEARCH_MONTHLY_LIMIT` (900 credits). Once it's reached, the proposal falls back to DealFlow listings only and **says so** |
+| Tries | 3 per draft (server-side) |
+| Latency target | < **15 s** total: understand ≤ 1.5 s, plan ≤ 1 s, web_research ≤ 8 s, extract ≤ 3 s, combine < 50 ms (ADR §8.4). Reported in `usage.timings_ms` and `usage.tavily_credits` |
 
 ## 4. Contact privacy rules
 
@@ -155,6 +162,16 @@ Exact request and response bodies get documented in `Docs/api/README.md` and the
 - [ ] 4th research attempt on the same draft → 429, and only "Set my own price" is offered.
 - [ ] With the Tavily monthly cap reached (or `SEARCH_PROVIDER=none`), research still returns a comparables-only proposal and says so.
 - [ ] Approve → price is pre-filled → write_ad → preview → publish.
+
+**Research-agent cases** (client requirement 2026-12-27):
+- [ ] The bike example ("my bike honda 2 years old some scratch mumbai") → understood card shows Bike/Honda/~2 yrs/good + scratches/Mumbai → asks **only** model + km → proposal with ≥ 1 **web** source link (live Tavily key).
+- [ ] 10 free-text inputs (bike, phone, laptop, sofa; Hinglish/typos) are extracted correctly. Nothing already said is asked again. At most 2 questions.
+- [ ] Proposal has low–suggested–high, confidence, 3–5 reasons that mention the seller's details, and clickable sources. Thin data → it names what's missing.
+- [ ] New/on-road prices aren't in the used set. Outliers are dropped (mocked Tavily test).
+- [ ] Retry → different queries (`plan_queries` output differs) → a different source set.
+- [ ] Budget cap reached → DealFlow-only proposal that says so.
+- [ ] Total proposal time < 15 s, with each node's time in `usage`.
+- [ ] The ad description uses the understood details (model, km, defects), not just the title.
 
 **write_ad cases** (Architect, issue #112):
 - [ ] **No new facts:** with messy input (Hinglish, typos), the AI text has no numbers, specs, warranty, bill, box or accessories the seller didn't give. Price, model, storage, age, condition and location are unchanged. If a violation gets through the check, the preview shows the original text.
