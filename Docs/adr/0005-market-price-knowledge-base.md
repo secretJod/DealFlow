@@ -39,7 +39,7 @@ Indexes: `(category, brand, model)`, `(observed_at)`, unique `source_url`, HNSW 
 **Retention:** rows older than 365 days are deleted by the same cron. Research uses rows ≤ 30 days only (section 4).
 
 ## 3. Ingestion
-* `manage.py ingest_market_prices --category bikes|cars|phones|laptops|tvs|furniture [--models file] [--max-credits N] [--dry-run]`. It calls the ai_service internal endpoint `POST /internal/market/ingest {category, models[]}`, which reuses `plan_queries → web_research → extract_prices` (no seller, no graph thread) and returns rows. Django validates, embeds and upserts.
+* `manage.py ingest_market_prices [--category bikes|cars|phones|laptops|tvs|furniture] [--models file] [--refresh] [--max-credits N] [--dry-run]`. `--refresh` = all categories in seed_models.yaml, only models whose newest row is > 21 days old (this is what the weekly scheduler runs); without `--refresh` and `--category` the command exits with an error. It calls the ai_service internal endpoint `POST /internal/market/ingest {category, models[]}`, which reuses `plan_queries → web_research → extract_prices` (no seller, no graph thread) and returns rows. Django validates, embeds and upserts.
 * **Backfill seed list:** `backend/src/market/seed_models.yaml` holds the top ~25 models per category (Honda Shine, Activa, Splendor, Swift, iPhone 13…). This is a list of names to search, not price data.
 * **Credits:** shared `SEARCH_MONTHLY_LIMIT` counter. Backfill is capped by `--max-credits` (default 300), so live sellers always keep ≥ 600/month. Run log: rows added/updated/dropped, credits, duration.
 * **Schedule:** weekly cron (DevOps), which refreshes models whose newest row is > 21 days old, within the credit cap.
