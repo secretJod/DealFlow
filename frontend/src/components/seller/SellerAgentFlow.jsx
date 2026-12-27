@@ -39,9 +39,9 @@ const PATH_BADGE = {
   mixed: { label: "Market data + web search", icon: "sparkles" },
 };
 const pathOf = (ui) => {
-  // ADR 0005 §4: proposal.path = "kb" | "web" | "kb_partial" (KB topped up with a live web search).
-  const p = String(ui.path || ui.research_path || "").toLowerCase();
-  if (p === "kb_partial" || p.includes("web") && p.includes("kb")) return "mixed";
+  // ADR 0003 §9.1: research_path = "kb" | "web" | "mixed" (mirrored to proposal).
+  const p = String(ui.research_path || ui.path || "").toLowerCase();
+  if (p === "mixed") return "mixed";
   if (p.includes("kb")) return "kb";
   if (p.includes("web")) return "web";
   return null;
@@ -316,7 +316,7 @@ function SellerAgentFlow({ mode, onExit }) {
               {error.retry && <Button size="sm" variant="secondary" onClick={error.retry}>Try again</Button>}
             </p>
           )}
-          {!busy && <StepInput ui={freeText ? { ...ui, type: "free_text" } : ui} node={node} input={input} setInput={setInput} onChoice={onChoice} onAnswer={answer} onSkip={() => answer("don't know", "I don't know")} onPhoto={onPhoto} onContact={onContact} field={step?.state?.pending_field} />}
+          {!busy && <StepInput ui={freeText ? { ...ui, type: "free_text" } : ui} node={node} input={input} setInput={setInput} onChoice={onChoice} onAnswer={answer} onSkip={() => send({ type: "skip" }, { echo: "I don't know" })} onPhoto={onPhoto} onContact={onContact} field={step?.state?.pending_field} />}
         </div>
       )}
     </div>
