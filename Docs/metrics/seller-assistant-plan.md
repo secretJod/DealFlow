@@ -30,7 +30,7 @@ Every research result includes the `usage` block defined in [ADR 0003 §5](../ad
 The step response nests the Estimate fields under `usage.research`. All of them also go into a `seller_step rid=… usage=…` log line, so production can be measured without a client.
 
 ## 3. Test set
-- **Inventory:** `python manage.py seed_listings --reset` (200 listings, seed 42, #50) plus the embedding backfill (#17).
+- **Inventory:** real published listings only (dummy seed data removed in #184) plus the embedding backfill (#17).
 - **Queries:** 30 fixed seller descriptions in `Docs/metrics/scripts/seller_queries.json`, 3–4 per category (phones, laptops, bikes, scooters, furniture, appliances, books, fashion), each with a **reference price**. 15 are taken from seeded listings, where the generator's price is the reference. 15 are new, with the reference set by hand from published new or used prices and recorded with its source and date.
 - Every run uses the same 30 descriptions, so phases can be compared.
 
@@ -66,7 +66,7 @@ proposals_per_month_free    = SEARCH_MONTHLY_LIMIT (900) ÷ mean(tavily_credits_
 ## 6. How to run (once the endpoints exist)
 ```bash
 # Stack: scripts/dev.sh (#56) or docker compose, with GROQ_API_KEY and TAVILY_API_KEY exported (SEARCH_PROVIDER=tavily)
-cd backend && python manage.py seed_listings --reset && python manage.py backfill_embeddings && cd ..
+cd backend && python manage.py backfill_embeddings && cd ..
 # 1. Latency + usage: sequential, so web/LLM rate limits don't skew p95
 k6 run -e BASE_URL=http://127.0.0.1:8000 -e TOKEN=$JWT -e ITER=30 \
   Docs/metrics/scripts/seller_research.js --summary-export=seller-summary.json

@@ -39,6 +39,10 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+      - name: No dummy seed data (#184, ADR 0005)
+        run: |
+          if git ls-files | grep -E '(^|/)(seed_listings\.py|full_backup\.json|listings_backup\.json)$'; then
+            echo "Dummy seed data must not be committed"; exit 1; fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
