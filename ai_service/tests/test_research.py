@@ -326,6 +326,16 @@ def test_drafts_are_never_comparables():
     assert [p.source for p in pts] == ["listing:2", "listing:3"]
 
 
+def test_matches_without_storage_do_not_count_as_exact():
+    """Orchestrator: only brand+model+storage matches decide whether Tavily is skipped."""
+    pts = [R.PricePoint(37000 + i * 500, f"listing:{i}", "iPhone 13", "listing") for i in range(6)]
+    provider = FakeProvider()
+    est = R.research(IP13, provider=provider, comparables=comparables_stub(pts))
+    assert est.usage["comparables_matched"] == 6 and est.usage["comparables_exact"] == 0
+    assert est.usage["web_skipped"] is None and provider.calls
+
+
+
 def test_proposal_cites_web_sources_even_with_many_listings():
     pts = [R.PricePoint(37000 + i * 200, f"listing:{i}", "iPhone 13 128GB", "listing") for i in range(2)]
     provider = FakeProvider({"used price": [web("Apple iPhone 13 128GB used", f"₹{37100 + i * 100}",
