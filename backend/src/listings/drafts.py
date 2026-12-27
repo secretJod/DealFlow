@@ -49,10 +49,13 @@ class DraftSerializer(SellerFieldsMixin, serializers.ModelSerializer):
                   "age_months", "image", "phone", "whatsapp", "contact_consent", "price_source",
                   "status", "research_attempts", "has_phone", "has_whatsapp", "has_contact",
                   "missing_for_publish", "created_at",
-                  "ai_title", "ai_description", "text_source", "original_title", "original_description")
+                  "ai_title", "ai_description", "text_source", "original_title", "original_description",
+                  "understood")
         # ai_* and text_source are written by the AI step proxy only: the preview buttons are
         # graph events (use_ai_text / keep_original / edit / rewrite), one write path.
-        read_only_fields = ("research_attempts", "created_at", "original_title", "original_description")
+        # understood: the graph owns it; seller corrections go through the edit_understood step event
+        # (a PATCH would be overwritten by the next _save_state). Architect review of #174.
+        read_only_fields = ("research_attempts", "created_at", "original_title", "original_description", "understood")
 
     def __init__(self, *args, ai_writer=False, **kwargs):
         super().__init__(*args, **kwargs)
@@ -73,6 +76,41 @@ class DraftSerializer(SellerFieldsMixin, serializers.ModelSerializer):
 
     def get_missing_for_publish(self, obj):
         return missing_for_publish(obj)
+
+
+UNDERSTOOD_KEYS = ("category", "brand", "model", "variant", "year", "age_months", "km", "usage",
+                   "condition", "defects", "city", "accessories", "storage", "notes")
+UNDERSTOOD_MAX = 120
+# `confidence` ({field: 0-1}) is dropped on purpose: it's graph-internal (decides what clarify asks)
+# and stays in agent_state; the draft column holds only seller-facing details.
+
+
+def clean_understood(value):
+    """Whitelist + size-cap the understood details; phone numbers are scrubbed like chat text."""
+    if value in (None, ""):
+        return {}
+    if not isinstance(value, dict):
+        raise serializers.ValidationError("understood must be an object.")
+    unknown = sorted(set(value) - set(UNDERSTOOD_KEYS))
+    if unknown:
+        raise serializers.ValidationError(f"Unknown keys: {', '.join(unknown)}.")
+    out = {}
+    for key, v in value.items():
+        if v is None or v == "" or v == []:
+            continue
+        if isinstance(v, bool):
+            raise serializers.ValidationError({key: "Must be text, a number or a list of text."})
+        if isinstance(v, (int, float)):
+            if not 0 <= v <= 10_000_000:
+                raise serializers.ValidationError({key: "Out of range."})
+            out[key] = v
+        elif isinstance(v, str):
+            out[key] = scrub_phone_text(v.strip())[:UNDERSTOOD_MAX]
+        elif isinstance(v, list) and all(isinstance(i, str) for i in v):
+            out[key] = [scrub_phone_text(i.strip())[:UNDERSTOOD_MAX] for i in v[:10] if i.strip()]
+        else:
+            raise serializers.ValidationError({key: "Must be text, a number or a list of text."})
+    return out
 
 
 def missing_for_publish(listing):
@@ -422,6 +460,18 @@ class SellerStepView(APIView):
             fields.pop("title", None)
             fields.pop("description", None)
         self._apply_ai_fields(draft, fields)
+        understood = new_state.get("understood")
+        if isinstance(understood, dict):
+            try:
+                draft.understood = clean_understood(understood)
+            except serializers.ValidationError:  # keep the valid keys only
+                kept = {}
+                for k, v in understood.items():
+                    try:
+                        kept.update(clean_understood({k: v}))
+                    except serializers.ValidationError:
+                        pass
+                draft.understood = kept
         draft.agent_state = new_state
         draft.save()
 

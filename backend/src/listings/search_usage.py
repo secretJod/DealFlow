@@ -16,12 +16,14 @@ from rest_framework.views import APIView
 
 from .models import SearchUsage
 
-MAX_CALLS_PER_REQUEST = 3  # ADR 0003: at most 2-3 Tavily calls per research attempt
+# Credits per reservation: help-path research = up to 4 advanced searches (2 credits each),
+# doubled for an open retry when a domain-restricted query is empty, plus /extract.
+MAX_CALLS_PER_REQUEST = 20
 
 
 def monthly_limit():
     try:
-        return max(0, int(os.getenv("SEARCH_MONTHLY_LIMIT", "900")))
+        return max(0, int(os.getenv("SEARCH_MONTHLY_LIMIT") or os.getenv("TAVILY_MAX_MONTHLY") or "900"))
     except ValueError:
         return 900
 
