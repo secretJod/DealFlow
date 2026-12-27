@@ -16,7 +16,7 @@
 ## 2. Budgets (ADR 0006 §5) and results
 | Agent / turn | Budget | Measured p50 / p95 |
 |---|---|---|
-| `moderation` | (not set; proposed ≤ 300 ms) | not measured yet |
+| `moderation` | ≤ 300 ms (rules ≤ 20 ms; the LLM check runs only when a rule flags the message) | not measured yet |
 | `intake` | ≤ 1.5 s per turn | not measured yet |
 | `listing_search` | ≤ 400 ms | not measured yet |
 | `pricing` (KB) | ≤ 1 s per batch | not measured yet |
