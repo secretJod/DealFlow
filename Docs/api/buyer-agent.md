@@ -25,3 +25,15 @@ Graph: `intake` → `listing_search` → `pricing` → `deal_ranker` → `deals`
 Response: `{state:{node, slots, unknown, turns, buyer:{candidate_ids, ranked_ids, saved_ids, refinements, market_refs}}, reply, ui:{type: buyer_clarify|deals|market_reference|empty, ack, fields, choices, deals[], market_refs[], slots}, notice, usage:{timings_ms:{moderation, intake, listing_search, pricing, deal_ranker}, provider, supervisor, total_ms}}`.
 
 Not in this PR: the single Tavily web reference when the KB is empty. It is a follow-up; the KB reference covers it for now.
+
+**LLM phrasing (#211):**
+- The `intake_ask` node phrases the acknowledgement and questions with `providers.get_llm("intake")` (default Groq; `AGENT_PROVIDER_INTAKE` / `AGENT_MODEL_INTAKE`). It matches the buyer's style, Hinglish included.
+- It runs before the interrupt, so a resume never calls the LLM again.
+- A reply is rejected, and the template is used instead, when it:
+  - is under 10 or over 350 characters;
+  - has no "?";
+  - contains a phone number;
+  - contains any number that is not in the facts we gave it.
+- The opening message stays the template.
+- Usage reports `provider.intake`, `tokens.intake` and `intake_llm{model, rejected, error}`. Slot extraction stays rules-only.
+- Turn it off with `BUYER_LLM_PHRASING=0`.

@@ -216,3 +216,61 @@ def test_http_buyer_step(monkeypatch):
                  headers=h).get_json()
     assert bad["ui"]["moderation"] == "injection" and bad["ui"]["deals"] == r["ui"]["deals"]
     api.set_graph(None)
+
+
+# ---------------------------------------------------------------- #211 LLM phrasing
+from multiagent.buyer import phrasing  # noqa: E402
+
+
+def test_phrasing_validator():
+    allowed = "Got it: Honda Shine, under ₹50,000. What's your budget?"
+    assert phrasing.valid("Achha, Honda Shine under ₹50,000! Kahan dekhna hai, kaunsa city?", allowed)
+    assert not phrasing.valid("Shine milegi ₹42,000 mein, city?", allowed)        # invented number
+    assert not phrasing.valid("Honda Shine, nice.", allowed)                      # no question
+    assert not phrasing.valid("Call 9876543210 ok?", allowed + " 9876543210")     # phone
+    assert not phrasing.valid(None, allowed)
+
+
+def test_phraser_called_once_per_question_not_on_resume():
+    calls = []
+
+    def phraser(heard, qs, last):
+        calls.append((heard, qs, last))
+        return "Bhai Honda Shine, badhiya! Budget kitna hai?", {"provider": "groq", "model": "m",
+                                                                 "prompt_tokens": 50, "completion_tokens": 10}
+    g = G.build_graph(InMemorySaver(), search_fn=Fake([L(1, 46000)]), kb_fn=lambda u: [], phraser=phraser)
+    out = G.run_step(g, "p1", {"type": "start"}, {})
+    assert out["reply"] == G.OPENING and calls == []          # opening stays the template
+    out = G.run_step(g, "p1", {"type": "answer", "text": "bhai honda shine chahiye"}, {})
+    assert out["reply"] == "Bhai Honda Shine, badhiya! Budget kitna hai?"
+    assert len(calls) == 1 and calls[0][2] == "bhai honda shine chahiye"
+    assert out["usage"]["provider"]["intake"] == "groq" and out["usage"]["tokens"]["intake"] == 60
+    out = G.run_step(g, "p1", {"type": "answer", "text": "50k"}, {})
+    assert out["ui"]["type"] == "deals" and len(calls) == 1   # resume did not re-call the LLM
+
+
+def test_rejected_phrasing_falls_back_to_template():
+    g = G.build_graph(InMemorySaver(), search_fn=Fake([]), kb_fn=lambda u: [],
+                      phraser=lambda h, q, l: (None, {"provider": "groq", "rejected": True}))
+    G.run_step(g, "p2", {"type": "start"}, {})
+    out = G.run_step(g, "p2", {"type": "answer", "text": "honda shine"}, {})
+    assert out["reply"].startswith("Got it: Honda Shine.") and out["usage"]["intake_llm"]["rejected"] is True
+
+
+def test_make_phraser_with_provider(monkeypatch):
+    class FakeLLM:
+        name = "groq"
+
+        def __init__(self, reply):
+            self.reply = reply
+
+        def json(self, prompt, **kw):
+            assert "BUYER" in prompt
+            return {"reply": self.reply}, {"provider": "groq", "model": "m"}
+    monkeypatch.setattr(phrasing.providers, "get_llm", lambda a: FakeLLM("Shine ke liye budget kitna hai?"))
+    reply, _ = phrasing.make_phraser()("Got it: Honda Shine.", ["What's your budget?"], "shine chahiye")
+    assert reply == "Shine ke liye budget kitna hai?"
+    monkeypatch.setattr(phrasing.providers, "get_llm", lambda a: FakeLLM("Shine ₹30,000 mein mil jayegi, budget?"))
+    assert phrasing.make_phraser()("Got it: Honda Shine.", ["What's your budget?"], "")[0] is None
+    monkeypatch.setattr(phrasing.providers, "get_llm", lambda a: None)
+    assert phrasing.make_phraser() is None

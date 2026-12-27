@@ -36,6 +36,9 @@ class BuyerState(TypedDict, total=False):
     notice: str
     timings_ms: dict
     kb_rows: int
+    pending: dict
+    last_text: str
+    intake_usage: dict
 
 
 def _t(state, name, start):
@@ -43,17 +46,40 @@ def _t(state, name, start):
 
 
 # ------------------------------------------------------------------ intake
-def _clarify_payload(state, qs):
+def _clarify_payload(state, qs, phrased: str | None = None):
     slots = state.get("slots") or {}
     first = not state.get("turns") and not I.has_what(slots) and not slots.get("budget_max")
     if first:
         reply = OPENING
     else:
         heard = I.ack(slots)
-        reply = " ".join(x for x in (heard, " ".join(I.QUESTIONS[q] for q in qs)) if x)
+        reply = phrased or " ".join(x for x in (heard, " ".join(I.QUESTIONS[q] for q in qs)) if x)
     return {"node": "intake", "reply": reply,
             "ui": {"type": "buyer_clarify", "ack": I.ack(slots), "fields": qs,
                    "choices": {q: I.CHOICES[q] for q in qs if q in I.CHOICES}, "slots": slots}}
+
+
+def make_ask_node(phraser: Callable | None):
+    """Prepare the next question (and its LLM phrasing) BEFORE the interrupt, so a resume never re-calls the LLM."""
+    def intake_ask(state: BuyerState):
+        slots, unknown = state.get("slots") or {}, state.get("unknown") or []
+        if not I.missing_critical(slots, unknown) or (state.get("turns") or 0) >= I.MAX_TURNS:
+            return {"pending": {}}
+        qs = I.next_questions(slots, unknown, state.get("asked") or [])
+        start = time.monotonic()
+        phrased, usage = None, {"provider": "rules"}
+        first = not state.get("turns") and not I.has_what(slots) and not slots.get("budget_max")
+        if phraser and not first:
+            phrased, usage = phraser(I.ack(slots), [I.QUESTIONS[q] for q in qs], state.get("last_text") or "")
+        out = {"pending": {"qs": qs, "reply": phrased}, "intake_usage": usage}
+        if phraser and not first:
+            out["timings_ms"] = _t(state, "intake_llm", start)
+        return out
+    return intake_ask
+
+
+def route_ask(state) -> str:
+    return "intake" if (state.get("pending") or {}).get("qs") else "listing_search"
 
 
 def intake_node(state: BuyerState):
@@ -61,10 +87,9 @@ def intake_node(state: BuyerState):
     unknown = list(state.get("unknown") or [])
     asked = list(state.get("asked") or [])
     turns = state.get("turns") or 0
-    qs = I.next_questions(slots, unknown, asked)
-    if not I.missing_critical(slots, unknown) or turns >= I.MAX_TURNS:
-        return {"slots": slots}
-    ev = interrupt(_clarify_payload(state, qs)) or {}
+    pending = state.get("pending") or {}
+    qs = pending.get("qs") or I.next_questions(slots, unknown, asked)
+    ev = interrupt(_clarify_payload(state, qs, pending.get("reply"))) or {}
     start = time.monotonic()
     kind = ev.get("type")
     if kind == "skip":
@@ -79,14 +104,8 @@ def intake_node(state: BuyerState):
             unknown += qs
         slots = I.merge(slots, new)
     return {"slots": slots, "unknown": list(dict.fromkeys(unknown)), "asked": list(dict.fromkeys(asked + qs)),
-            "turns": turns + 1, "timings_ms": _t(state, "intake", start)}
-
-
-def route_intake(state) -> str:
-    slots, unknown = state.get("slots") or {}, state.get("unknown") or []
-    if not I.missing_critical(slots, unknown) or (state.get("turns") or 0) >= I.MAX_TURNS:
-        return "listing_search"
-    return "intake"
+            "turns": turns + 1, "timings_ms": _t(state, "intake", start),
+            "last_text": ev.get("text") if isinstance(ev.get("text"), str) else state.get("last_text")}
 
 
 # ------------------------------------------------------------------ tools
@@ -182,15 +201,18 @@ class _State(BuyerState, total=False):
     _rerun: bool
 
 
-def build_graph(checkpointer=None, *, search_fn: Callable | None = None, kb_fn: Callable | None = None):
+def build_graph(checkpointer=None, *, search_fn: Callable | None = None, kb_fn: Callable | None = None,
+                phraser: Callable | None = None):
     g = StateGraph(_State)
+    g.add_node("intake_ask", make_ask_node(phraser))
     g.add_node("intake", intake_node)
     g.add_node("listing_search", make_search_node(search_fn or tools.listing_search))
     g.add_node("pricing", make_pricing_node(kb_fn))
     g.add_node("deal_ranker", deal_ranker)
     g.add_node("deals", deals_node)
-    g.add_edge(START, "intake")
-    g.add_conditional_edges("intake", route_intake, ["intake", "listing_search"])
+    g.add_edge(START, "intake_ask")
+    g.add_conditional_edges("intake_ask", route_ask, ["intake", "listing_search"])
+    g.add_edge("intake", "intake_ask")
     g.add_edge("listing_search", "pricing")
     g.add_edge("pricing", "deal_ranker")
     g.add_edge("deal_ranker", "deals")
@@ -203,7 +225,7 @@ def thread_config(session_id) -> dict:
     return {"configurable": {"thread_id": f"buyer:{session_id}"}}
 
 
-AGENT_OF = {"intake": "intake", "listing_search": "listing_search", "pricing": "pricing", "deal_ranker": "deal_ranker"}
+AGENT_OF = {"intake": "intake", "intake_llm": "intake", "listing_search": "listing_search", "pricing": "pricing", "deal_ranker": "deal_ranker"}
 
 
 def run_step(graph, session_id, event: dict, update: dict | None = None) -> dict:
@@ -230,6 +252,11 @@ def snapshot_response(snap) -> dict:
              "buyer": {"candidate_ids": [c["listing_id"] for c in v.get("candidates") or []],
                        "ranked_ids": [d["listing_id"] for d in ranked], "saved_ids": v.get("saved_ids") or [],
                        "refinements": v.get("refinements") or [], "market_refs": len(v.get("market_refs") or [])}}
-    timings = {AGENT_OF.get(k, k): ms for k, ms in (v.get("timings_ms") or {}).items()}
+    timings: dict = {}
+    for k, ms in (v.get("timings_ms") or {}).items():
+        timings[AGENT_OF.get(k, k)] = timings.get(AGENT_OF.get(k, k), 0) + ms
+    iu = v.get("intake_usage") or {}
+    tokens = sum(x or 0 for x in (iu.get("prompt_tokens"), iu.get("completion_tokens")))
     return {"state": state, "reply": payload["reply"], "ui": payload.get("ui") or {}, "notice": v.get("notice"),
-            "usage": {"timings_ms": timings, "provider": {"intake": "rules"}, "kb_rows": v.get("kb_rows", 0)}}
+            "usage": {"timings_ms": timings, "provider": {"intake": iu.get("provider", "rules")},
+                      "tokens": {"intake": tokens}, "intake_llm": {k: iu[k] for k in ("model", "rejected", "error") if k in iu}, "kb_rows": v.get("kb_rows", 0)}}
