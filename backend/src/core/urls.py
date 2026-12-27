@@ -28,6 +28,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/',include('src.listings.urls')),
     path('api/', include('src.conversations.urls')),
+    path('api/', include('src.market.urls')),
     # Google Sign-In only (client decision 2026-12-24, ADR 0004). /api/token/ and
     # /api/register/ are gone (also #78's throttled versions); Django admin keeps its
     # own staff password login. The Google/refresh/logout views carry their own throttles.
