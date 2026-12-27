@@ -36,6 +36,9 @@ class BuyerState(TypedDict, total=False):
     notice: str
     timings_ms: dict
     kb_rows: int
+    web_ref_key: str
+    web_refs: list
+    web_credits: int
 
 
 def _t(state, name, start):
@@ -98,14 +101,24 @@ def make_search_node(search_fn: Callable):
     return listing_search
 
 
-def make_pricing_node(kb_fn: Callable):
+def make_pricing_node(kb_fn: Callable, web_fn: Callable | None = None):
     def pricing(state: BuyerState):
         start = time.monotonic()
+        slots = state.get("slots") or {}
         cands = state.get("candidates") or []
-        rows = tools.kb_rows(state.get("slots") or {}, kb=kb_fn) if kb_fn else []
+        rows = tools.kb_rows(slots, kb=kb_fn) if kb_fn else []
         refs = tools.market_refs(rows) if len(cands) < tools.MIN_BUYABLE else []
-        return {"estimates": {str(k): v for k, v in tools.estimates(cands, rows).items()}, "market_refs": refs,
-                "kb_rows": len(rows), "timings_ms": _t(state, "pricing", start)}
+        out = {"estimates": {str(k): v for k, v in tools.estimates(cands, rows).items()}, "kb_rows": len(rows),
+               "web_credits": 0}
+        if len(cands) < tools.MIN_BUYABLE and not rows and web_fn:
+            key = tools.web_key(slots)
+            if state.get("web_ref_key") == key:      # same item already searched on this thread: no new credits
+                refs = state.get("web_refs") or []
+            else:
+                refs, wu = web_fn(slots)
+                out.update({"web_ref_key": key, "web_refs": refs, "web_credits": wu.get("tavily_credits", 0)})
+        out.update({"market_refs": refs, "timings_ms": _t(state, "pricing", start)})
+        return out
     return pricing
 
 
@@ -182,11 +195,12 @@ class _State(BuyerState, total=False):
     _rerun: bool
 
 
-def build_graph(checkpointer=None, *, search_fn: Callable | None = None, kb_fn: Callable | None = None):
+def build_graph(checkpointer=None, *, search_fn: Callable | None = None, kb_fn: Callable | None = None,
+                web_fn: Callable | None = None):
     g = StateGraph(_State)
     g.add_node("intake", intake_node)
     g.add_node("listing_search", make_search_node(search_fn or tools.listing_search))
-    g.add_node("pricing", make_pricing_node(kb_fn))
+    g.add_node("pricing", make_pricing_node(kb_fn, web_fn))
     g.add_node("deal_ranker", deal_ranker)
     g.add_node("deals", deals_node)
     g.add_edge(START, "intake")
@@ -216,6 +230,7 @@ def run_step(graph, session_id, event: dict, update: dict | None = None) -> dict
             return snapshot_response(graph.get_state(config))
     upd = dict(update or {})
     upd["timings_ms"] = {}
+    upd["web_credits"] = 0
     graph.invoke(Command(resume=event, update=upd), config)
     return snapshot_response(graph.get_state(config))
 
@@ -232,4 +247,5 @@ def snapshot_response(snap) -> dict:
                        "refinements": v.get("refinements") or [], "market_refs": len(v.get("market_refs") or [])}}
     timings = {AGENT_OF.get(k, k): ms for k, ms in (v.get("timings_ms") or {}).items()}
     return {"state": state, "reply": payload["reply"], "ui": payload.get("ui") or {}, "notice": v.get("notice"),
-            "usage": {"timings_ms": timings, "provider": {"intake": "rules"}, "kb_rows": v.get("kb_rows", 0)}}
+            "usage": {"timings_ms": timings, "provider": {"intake": "rules"}, "kb_rows": v.get("kb_rows", 0),
+                      "tavily_credits": v.get("web_credits", 0)}}

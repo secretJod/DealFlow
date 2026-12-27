@@ -29,7 +29,10 @@ def get_graph():
                 from seller import market, workflow
                 saver, _pool = workflow.make_checkpointer()
                 kb_on = os.getenv("SELLER_MARKET_KB", "1") != "0"
-                _graph = G.build_graph(saver, kb_fn=market.lookup if kb_on else None)
+                from . import tools
+                web_on = os.getenv("BUYER_WEB_REFERENCE", "1") != "0"   # ADR 0006 §3 / #210
+                _graph = G.build_graph(saver, kb_fn=market.lookup if kb_on else None,
+                                       web_fn=tools.web_refs if web_on else None)
     return _graph
 
 

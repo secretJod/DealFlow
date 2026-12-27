@@ -79,3 +79,54 @@ def market_refs(rows: list[dict], limit: int = 5) -> list[dict]:
     refs = [{"title": p["title"], "price": p["price"], "source_name": p.get("source_name"), "url": p.get("url"),
              "observed_at": p.get("observed_at"), "kind": p["kind"]} for p in used + new]
     return refs[:limit]
+
+
+def _u(slots: dict) -> dict:
+    u = {k: slots.get(k) for k in ("category", "brand", "model", "city")}
+    storage = next((m for m in slots.get("must_haves") or [] if m.upper().endswith("GB")), None)
+    if storage:
+        u["storage"] = storage
+    return u
+
+
+def web_key(slots: dict) -> str:
+    u = _u(slots)
+    return "|".join(str(u.get(k) or "").lower() for k in ("category", "brand", "model", "storage", "city"))
+
+
+def web_refs(slots: dict, *, fetch=None, extract=None, store=market.write_back, llm_json=None) -> tuple[list[dict], dict]:
+    """ADR 0006 §3 (#210): at most ONE Tavily search for a market reference when the KB has nothing.
+
+    Needs brand + model (no vague searches). Credits go through Django's monthly budget (fetch_pages).
+    Prices found are written back to the KB (origin live), so the next buyer hits the KB instead.
+    Returns (refs, usage).
+    """
+    u = _u(slots)
+    if not (u.get("brand") and u.get("model")):
+        return [], {"skipped": "no brand+model"}
+    from seller import web
+    from seller.agent import extract as AE
+    from seller.agent.plan import template_queries
+    fetch = fetch or web.fetch_pages
+    extract = extract or AE.extract_prices
+    query = template_queries(u, 1)[0][0]
+    try:
+        res = fetch([query])
+        used, new, ex_usage = extract(res.pages, u, llm_json)
+    except Exception as exc:  # noqa: BLE001  never break the buyer turn
+        log.warning("buyer web reference failed: %s", type(exc).__name__)
+        return [], {"errors": [type(exc).__name__]}
+    usage = {"tavily_credits": (res.usage or {}).get("tavily_credits", 0), "query": query,
+             "missing": list(res.missing or []), "extract": ex_usage}
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    points = [{**p, "kind": "web_used"} for p in used] + [{**p, "kind": "web_new"} for p in new]
+    if points and store:
+        try:
+            store(market.rows_for_writeback(points, u))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("buyer web write-back failed: %s", type(exc).__name__)
+    from urllib.parse import urlparse
+    refs = [{"title": (p.get("title") or "")[:120], "price": p["price"],
+             "source_name": urlparse(p.get("url") or "").netloc.removeprefix("www.") or None,
+             "url": p.get("url"), "observed_at": now, "kind": p["kind"]} for p in points]
+    return refs[:5], usage

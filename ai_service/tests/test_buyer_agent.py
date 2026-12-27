@@ -216,3 +216,60 @@ def test_http_buyer_step(monkeypatch):
                  headers=h).get_json()
     assert bad["ui"]["moderation"] == "injection" and bad["ui"]["deals"] == r["ui"]["deals"]
     api.set_graph(None)
+
+
+# ---------------------------------------------------------------- #210 web reference
+class _Res:
+    def __init__(self, pages, credits=2):
+        self.pages, self.missing, self.usage = pages, [], {"tavily_credits": credits}
+
+
+def test_web_refs_one_query_writes_back_and_never_buyable():
+    queries, stored = [], []
+    fetch = lambda qs: queries.append(qs) or _Res([{"url": "https://www.olx.in/x", "content": "c", "title": "t"}])
+    extract = lambda pages, u, llm: ([{"price": 48000, "url": "https://www.olx.in/x", "title": "Shine 2023", "year": 2023}],
+                                     [{"price": 82000, "url": "https://bikedekho.com/y", "title": "Shine new"}], {})
+    refs, usage = tools.web_refs({"brand": "Honda", "model": "Shine", "category": "Vehicles"}, fetch=fetch,
+                                 extract=extract, store=stored.extend)
+    assert len(queries) == 1 and len(queries[0]) == 1
+    assert usage["tavily_credits"] == 2
+    assert [r["source_name"] for r in refs] == ["olx.in", "bikedekho.com"]
+    assert all("listing_id" not in r and r["observed_at"] for r in refs)
+    assert {r["price_type"] for r in stored} == {"used_asking", "new"}
+
+
+def test_web_refs_needs_brand_and_model():
+    refs, usage = tools.web_refs({"category": "Furniture"}, fetch=lambda qs: 1 / 0)
+    assert refs == [] and usage["skipped"]
+
+
+def test_web_refs_failure_is_quiet():
+    refs, usage = tools.web_refs({"brand": "Honda", "model": "Shine"}, fetch=lambda qs: 1 / 0)
+    assert refs == [] and usage["errors"] == ["ZeroDivisionError"]
+
+
+def _webgraph(rows, kb, calls):
+    def web_fn(slots):
+        calls.append(dict(slots))
+        return [{"title": "Shine", "price": 48000, "source_name": "olx.in", "url": "u", "observed_at": "now",
+                 "kind": "web_used"}], {"tavily_credits": 2}
+    return G.build_graph(InMemorySaver(), search_fn=Fake(rows), kb_fn=lambda u: kb, web_fn=web_fn)
+
+
+def test_web_reference_only_when_kb_empty_and_few_results():
+    calls = []
+    g = _webgraph([], [], calls)
+    out = G.run_step(g, "w1", {"type": "answer", "text": "honda shine under 50k"}, {})
+    assert out["ui"]["type"] == "market_reference" and out["ui"]["market_refs"][0]["source_name"] == "olx.in"
+    assert out["usage"]["tavily_credits"] == 2 and len(calls) == 1
+    out = G.run_step(g, "w1", {"type": "refine", "text": "cheaper"}, {})   # same item: no new search
+    assert len(calls) == 1 and out["usage"]["tavily_credits"] == 0 and out["ui"]["market_refs"]
+    G.run_step(g, "w1", {"type": "refine", "text": "only Pune"}, {})       # city changed: one new search
+    assert len(calls) == 2
+
+
+def test_no_web_when_kb_has_rows_or_enough_listings():
+    calls = []
+    G.run_step(_webgraph([], KB, calls), "w2", {"type": "answer", "text": "honda shine under 50k"}, {})
+    G.run_step(_webgraph([L(1, 1), L(2, 2), L(3, 3)], [], calls), "w3", {"type": "answer", "text": "honda shine under 50k"}, {})
+    assert calls == []
