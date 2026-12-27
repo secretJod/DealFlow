@@ -290,3 +290,4 @@ Architect: this design, review of every PR. Backend: `ai_service/seller/web.py` 
 * `sources[]`: `{url, title, price, kind, source_name, observed_at (ISO 8601 date), city?}`. `kind` ∈ `market_used | market_new | listing | web_used | web_new`. `source_name` is a display name ("BikeWale"); listings use "DealFlow".
 * clarify: `ui:{type:"clarify", ack, fields, choices}`. `choices` may be `{}`, in which case the UI shows the text box only.
 * Events: `{type:"answer", text}` for answers and corrections. `{type:"skip"}` = "don't know" for **all fields asked in this turn** (they become `unknown`, never asked again). `{type:"skip", field:"km"}` marks only that field.
+* **No estimate:** when nothing usable was found, `low/suggested/high` are `null` and `confidence` is `"none"`, with `missing[]` saying exactly what's absent. The UI shows "I couldn't find enough prices to suggest one yet" plus `missing`, never ₹0.
