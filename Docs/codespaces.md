@@ -50,4 +50,4 @@ docker compose -f docker-compose.yml -f .devcontainer/compose.codespaces.yml ps
 | A secret isn't picked up | Rebuild or restart the codespace (§3) |
 | Google button error "origin not allowed" | Add this codespace's 5173 URL as an origin (§5) |
 | AI `/health` returns 503 | `GROQ_API_KEY` isn't set; this is expected |
-| The API returns 404 or a CORS error | You opened the 8000 URL; use only the 5173 URL (§2) |
+| The 8000 URL shows a GitHub sign-in page or 400 Bad Request (DisallowedHost) | Port 8000 is private and not meant for the browser; use only the 5173 URL (§2) |
