@@ -1,0 +1,502 @@
+{
+ "url": "http://localhost:4173",
+ "runs": 5,
+ "summary": {
+  "home_cold": {
+   "api_requests_median": 2,
+   "api_ms_sum_median": 28,
+   "flow_ms_median": 577,
+   "endpoints": [
+    "POST /api/auth/refresh/",
+    "GET /api/listings/"
+   ]
+  },
+  "home_detail_back_detail": {
+   "api_requests_median": 5,
+   "api_ms_sum_median": 44,
+   "flow_ms_median": 1491,
+   "endpoints": [
+    "POST /api/auth/refresh/",
+    "GET /api/listings/",
+    "GET /api/listings/1/",
+    "GET /api/listings/",
+    "GET /api/listings/1/"
+   ]
+  },
+  "search_filter_back": {
+   "api_requests_median": 3,
+   "api_ms_sum_median": 54,
+   "flow_ms_median": 1272,
+   "endpoints": [
+    "POST /api/auth/refresh/",
+    "GET /api/listings/",
+    "GET /api/search",
+    "GET /api/search"
+   ]
+  },
+  "refocus": {
+   "api_requests_median": 2,
+   "api_ms_sum_median": 22,
+   "flow_ms_median": 2076,
+   "endpoints": [
+    "POST /api/auth/refresh/",
+    "GET /api/listings/"
+   ]
+  }
+ },
+ "results": {
+  "home_cold": [
+   {
+    "total_ms": 664,
+    "api_requests": 2,
+    "api_ms_sum": 65,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 26
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 39
+     }
+    ]
+   },
+   {
+    "total_ms": 569,
+    "api_requests": 2,
+    "api_ms_sum": 26,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 6
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 20
+     }
+    ]
+   },
+   {
+    "total_ms": 577,
+    "api_requests": 2,
+    "api_ms_sum": 28,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 6
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 22
+     }
+    ]
+   },
+   {
+    "total_ms": 576,
+    "api_requests": 2,
+    "api_ms_sum": 25,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 6
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 19
+     }
+    ]
+   },
+   {
+    "total_ms": 586,
+    "api_requests": 2,
+    "api_ms_sum": 35,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 8
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 27
+     }
+    ]
+   }
+  ],
+  "home_detail_back_detail": [
+   {
+    "total_ms": 1498,
+    "api_requests": 5,
+    "api_ms_sum": 39,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 5
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 15
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/1/",
+      "ms": 5
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 7
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/1/",
+      "ms": 7
+     }
+    ]
+   },
+   {
+    "total_ms": 1488,
+    "api_requests": 5,
+    "api_ms_sum": 49,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 8
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 19
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/1/",
+      "ms": 6
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 9
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/1/",
+      "ms": 7
+     }
+    ]
+   },
+   {
+    "total_ms": 1482,
+    "api_requests": 5,
+    "api_ms_sum": 42,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 4
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 17
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/1/",
+      "ms": 3
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 10
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/1/",
+      "ms": 8
+     }
+    ]
+   },
+   {
+    "total_ms": 1491,
+    "api_requests": 5,
+    "api_ms_sum": 44,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 5
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 14
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/1/",
+      "ms": 7
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 9
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/1/",
+      "ms": 9
+     }
+    ]
+   },
+   {
+    "total_ms": 1497,
+    "api_requests": 5,
+    "api_ms_sum": 53,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 5
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 22
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/1/",
+      "ms": 5
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 9
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/1/",
+      "ms": 12
+     }
+    ]
+   }
+  ],
+  "search_filter_back": [
+   {
+    "total_ms": 1318,
+    "api_requests": 4,
+    "api_ms_sum": 77,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 5
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 17
+     },
+     {
+      "m": "GET",
+      "u": "/api/search",
+      "ms": 43
+     },
+     {
+      "m": "GET",
+      "u": "/api/search",
+      "ms": 12
+     }
+    ]
+   },
+   {
+    "total_ms": 1272,
+    "api_requests": 3,
+    "api_ms_sum": 41,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 5
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 16
+     },
+     {
+      "m": "GET",
+      "u": "/api/search",
+      "ms": 20
+     }
+    ]
+   },
+   {
+    "total_ms": 1261,
+    "api_requests": 3,
+    "api_ms_sum": 48,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 6
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 17
+     },
+     {
+      "m": "GET",
+      "u": "/api/search",
+      "ms": 25
+     }
+    ]
+   },
+   {
+    "total_ms": 1239,
+    "api_requests": 3,
+    "api_ms_sum": 54,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 7
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 23
+     },
+     {
+      "m": "GET",
+      "u": "/api/search",
+      "ms": 24
+     }
+    ]
+   },
+   {
+    "total_ms": 1283,
+    "api_requests": 3,
+    "api_ms_sum": 57,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 5
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 30
+     },
+     {
+      "m": "GET",
+      "u": "/api/search",
+      "ms": 22
+     }
+    ]
+   }
+  ],
+  "refocus": [
+   {
+    "total_ms": 2076,
+    "api_requests": 2,
+    "api_ms_sum": 23,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 6
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 17
+     }
+    ]
+   },
+   {
+    "total_ms": 2072,
+    "api_requests": 2,
+    "api_ms_sum": 22,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 6
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 16
+     }
+    ]
+   },
+   {
+    "total_ms": 2076,
+    "api_requests": 2,
+    "api_ms_sum": 20,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 5
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 15
+     }
+    ]
+   },
+   {
+    "total_ms": 2075,
+    "api_requests": 2,
+    "api_ms_sum": 21,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 5
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 16
+     }
+    ]
+   },
+   {
+    "total_ms": 2083,
+    "api_requests": 2,
+    "api_ms_sum": 27,
+    "reqs": [
+     {
+      "m": "POST",
+      "u": "/api/auth/refresh/",
+      "ms": 7
+     },
+     {
+      "m": "GET",
+      "u": "/api/listings/",
+      "ms": 20
+     }
+    ]
+   }
+  ]
+ }
+}
