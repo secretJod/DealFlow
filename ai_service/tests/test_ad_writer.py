@@ -328,3 +328,16 @@ def test_rewrite_never_returns_the_same_draft():
 def test_stripping_everything_falls_back_to_original():
     res = AW.write_ad(SHINE, 1, lambda f: ("Honda Shine", "Bill and warranty included.", {}), notes=SHINE_NOTES)
     assert res["ai"] is None and res["status"] == "fallback:facts"
+
+
+def test_synonym_groups_are_separate_and_word_bounded():
+    facts = AW.ad_facts({**SHINE, "accessories": []}, 1, ["both keys hai"])
+    assert "new claim: accessories" in AW.check_facts(facts, "Honda Shine", "Earphones included.\nCondition: good.")
+    assert AW.check_facts(facts, "Honda Shine", "Both keys included.\nCondition: good.") == []
+    assert not AW._has("keyboard included", "key") and AW._has("two keys", "key")
+
+
+def test_write_ad_timing_reported():
+    send, state = seller(Writer())
+    send(*SELF_FLOW)
+    assert "write_ad" in state()["timings_ms"]

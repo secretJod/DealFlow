@@ -324,8 +324,9 @@ def make_write_ad_node(writer: Callable | None):
         if state.get("ad_facts_key") == key and not state.get("rewrite_requested"):
             return {}
         avoid = [state.get("ai_text")] if state.get("rewrite_requested") else None
+        start = time.monotonic()
         res = AW.write_ad(fields, photos, writer, notes=notes, avoid=avoid)
-        upd = {"ai_text": res["ai"], "ad_status": res["status"], "ad_facts_key": key, "rewrite_requested": False,
+        upd = {"timings_ms": _timed(state, "write_ad", start),"ai_text": res["ai"], "ad_status": res["status"], "ad_facts_key": key, "rewrite_requested": False,
                "ad_usage": {"status": res["status"], "problems": res.get("problems", []), **(res.get("usage") or {}),
                             "runs": (state.get("ad_usage") or {}).get("runs", 0) + (1 if writer else 0)}}
         if res["ai"] is None:

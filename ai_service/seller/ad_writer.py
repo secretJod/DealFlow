@@ -24,8 +24,10 @@ CLAIM_TERMS = {
     "bill": ("bill", "invoice", "receipt"),
     "box": ("box", "packaging", "sealed"),
     "charger": ("charger", "cable", "adapter"),
-    "accessories": ("accessories", "accessory", "earphones", "headphones", "cover", "case", "keys", "key",
-                    "helmet", "papers", "documents", "rc"),
+    "accessories": ("accessories", "accessory", "earphones", "headphones", "cover", "case"),
+    "keys": ("key", "keys", "spare key"),
+    "papers": ("papers", "documents", "rc", "registration"),
+    "helmet": ("helmet",),
     "original": ("original", "genuine", "authentic"),
     "unused": ("unused", "never used", "brand new"),
     "scratch-free": ("scratchless", "scratch-free", "no scratches", "zero scratches", "flawless"),
@@ -86,7 +88,7 @@ def _input_text(facts: dict) -> str:
 
 
 def _has(text: str, word: str) -> bool:
-    return re.search(rf"\b{re.escape(word)}", text) is not None
+    return re.search(rf"\b{re.escape(word)}(?:s|es)?\b", text) is not None
 
 
 def check_facts(facts: dict, title: str, description: str) -> list[str]:
