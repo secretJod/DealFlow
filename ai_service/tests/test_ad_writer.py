@@ -73,7 +73,11 @@ def test_any_new_fact_is_rejected_and_original_kept(fields, name, mutate):
         problems = [p for p in problems if "claim" in p] or problems  # seller stated a warranty; "1" may still be new
     assert problems, f"{name} should be caught for {fields['title']}"
     res = AW.write_ad(fields, 2, lambda f: (title, desc, {}))
-    assert res["ai"] is None and res["status"] == "fallback:facts"
+    # P0 2026-12-29: the offending sentence is dropped when that leaves a clean ad; otherwise original text
+    if res["ai"] is None:
+        assert res["status"] == "fallback:facts"
+    else:
+        assert res["status"] == "ok:stripped" and AW.check_facts(facts, res["ai"]["title"], res["ai"]["description"]) == []
 
 
 def test_facts_sent_to_llm_exclude_contact_numbers():
@@ -98,8 +102,8 @@ def test_llm_error_falls_back_to_original(exc):
 
 # --------------------------------------------------------------------------- graph: write_ad + preview choices
 class Writer:
-    def __init__(self, bad=False, fail=False):
-        self.calls, self.bad, self.fail = 0, bad, fail
+    def __init__(self, bad=False, fail=False, bad_title=False):
+        self.calls, self.bad, self.fail, self.bad_title = 0, bad, fail, bad_title
 
     def __call__(self, facts):
         self.calls += 1
@@ -110,6 +114,8 @@ class Writer:
         desc = f"Well kept {facts['title']} in {facts['location']}.\n- {facts.get('description', '')}\nCondition: {facts['condition']}."
         if self.bad:
             desc += "\n- 2 year warranty"
+        if self.bad_title:
+            title += " with warranty"
         return title, desc, {"prompt_tokens": 5}
 
 
@@ -177,9 +183,10 @@ def test_choice_rewrite_max_three():
     for i in range(3):
         res = send({"type": "rewrite"})
         assert res["card"]["rewrites_left"] == 2 - i and res["card"]["text_source"] == "ai"
-    assert w.calls == 4 and "rewrite" not in res["ui"]["options"]
+    n = w.calls                                     # a repeated draft costs one retry (P0 #3)
+    assert 4 <= n <= 7 and "rewrite" not in res["ui"]["options"]
     res = send({"type": "rewrite"})
-    assert w.calls == 4 and "last of 3 rewrites" in res["reply"]
+    assert w.calls == n and "last of 3 rewrites" in res["reply"]
 
 
 def test_rewrite_after_edit_returns_to_ai_text():
@@ -189,8 +196,16 @@ def test_rewrite_after_edit_returns_to_ai_text():
     assert res["card"]["text_source"] == "ai" and res["card"]["title"] != "Mine"
 
 
+def test_bad_line_is_dropped_not_whole_ad():
+    w = Writer(bad=True)
+    send, state = seller(w)
+    res = send(*SELF_FLOW)
+    assert state()["ad_status"] == "ok:stripped" and res["card"]["text_source"] == "ai"
+    assert "warranty" not in res["card"]["ai_description"].lower() and w.calls == 2   # one retry first
+
+
 def test_bad_llm_output_falls_back_to_original_in_graph():
-    send, state = seller(Writer(bad=True))
+    send, state = seller(Writer(bad_title=True))
     res = send(*SELF_FLOW)
     assert res["card"]["text_source"] == "original" and res["card"]["ai_title"] is None
     assert "use_ai_text" not in res["ui"]["options"] and "original text" in res["reply"]
@@ -241,7 +256,7 @@ def test_write_ad_status_and_tokens_in_usage():
     send, state = seller(Writer())
     res = send(*SELF_FLOW)
     assert res["usage"]["write_ad"]["status"] == "ok" and res["usage"]["write_ad"]["prompt_tokens"] == 5
-    send2, _ = seller(Writer(bad=True))
+    send2, _ = seller(Writer(bad_title=True))
     res = send2(*SELF_FLOW)
     assert res["usage"]["write_ad"]["status"] == "fallback:facts"
     assert any("warranty" in p for p in res["usage"]["write_ad"]["problems"])
@@ -257,3 +272,59 @@ def test_write_ad_runs_counter_counts_every_real_call():
     send({"type": "edit", "field": "location"})
     assert runs(send(answer("Udaipur"))) == 3                    # fact changed -> regenerated
     assert w.calls == 3
+
+
+# --------------------------------------------------------------------------- P0 2026-12-29 (Honda Shine demo)
+SHINE = {"title": "Honda Shine", "category": "Vehicles", "brand": "Honda", "condition": "good", "age_months": 24,
+         "km": 18000, "defects": ["cosmetic scratches"], "accessories": ["papers"], "location": "Mumbai",
+         "price": 52000, "description": "Single owner, serviced at Honda every 6 months, new tyres last month"}
+SHINE_NOTES = ["Honda Shine hai, 2 saal purani, thode scratches, Mumbai", "around 18000 km, papers sab hai, both keys"]
+
+
+def test_understood_slots_and_seller_words_reach_the_writer():
+    facts = AW.ad_facts(SHINE, 1, SHINE_NOTES)
+    assert facts["km"] == 18000 and facts["age"] == "24 months" and facts["location"] == "Mumbai"
+    assert "both keys" in facts["seller_notes"] and facts["defects"] == ["cosmetic scratches"]
+
+
+def test_papers_and_keys_are_allowed_when_seller_said_them():
+    facts = AW.ad_facts(SHINE, 1, SHINE_NOTES)
+    desc = ("Single-owner Honda Shine, 2 years old, 18,000 km, serviced at Honda every 6 months.\n"
+            "- Both keys and all papers included\n- New tyres last month\nCondition: good, a few scratches.")
+    assert AW.check_facts(facts, "Honda Shine - 18,000 km, single owner", desc) == []
+
+
+def test_unstated_bill_is_retried_with_feedback_then_dropped():
+    calls = []
+
+    def writer(facts, feedback=""):
+        calls.append(feedback)
+        return ("Honda Shine - single owner",
+                "Well kept Honda Shine in Mumbai.\n- Original bill available\n- Both keys\nCondition: good.", {})
+    res = AW.write_ad(SHINE, 1, writer, notes=SHINE_NOTES)
+    assert len(calls) == 2 and calls[0] == "" and "new claim: bill" in calls[1]
+    assert res["status"] == "ok:stripped" and "bill" not in res["ai"]["description"].lower()
+    assert "Both keys" in res["ai"]["description"]
+
+
+def test_papers_never_count_as_bill():
+    facts = AW.ad_facts(SHINE, 1, SHINE_NOTES)
+    assert "new claim: bill" in AW.check_facts(facts, "Honda Shine", "Bill included.\nCondition: good.")
+
+
+def test_rewrite_never_returns_the_same_draft():
+    prev = {"title": "Honda Shine - single owner", "description": "Well kept Honda Shine.\nCondition: good."}
+    seen = []
+
+    def writer(facts, feedback=""):
+        seen.append(feedback)
+        if len(seen) == 1:
+            return prev["title"], prev["description"], {}
+        return "Honda Shine, 18,000 km, Mumbai", "Single owner, both keys.\nCondition: good.", {}
+    res = AW.write_ad(SHINE, 1, writer, notes=SHINE_NOTES, avoid=[prev])
+    assert "differently" in seen[0] and res["ai"]["title"] != prev["title"] and res["status"] == "ok:repaired"
+
+
+def test_stripping_everything_falls_back_to_original():
+    res = AW.write_ad(SHINE, 1, lambda f: ("Honda Shine", "Bill and warranty included.", {}), notes=SHINE_NOTES)
+    assert res["ai"] is None and res["status"] == "fallback:facts"
