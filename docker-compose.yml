@@ -26,6 +26,7 @@ services:
       PORT: "5001"
       DJANGO_URL: http://backend:8000
       SELLER_CHECKPOINT_DB_URL: postgres://dealflow:dealflow@db:5432/dealflow_db
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-local-dev-internal-token}   # one value for both services (root .env/shell), never drifts
     ports: ["5001:5001"]
     volumes: ["./ai_service:/app"]
     depends_on:
@@ -48,6 +49,7 @@ services:
       DEBUG: "True"
       DATABASE_URL: postgres://dealflow:dealflow@db:5432/dealflow_db
       FLASK_AI_URL: http://ai_service:5001
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-local-dev-internal-token}   # one value for both services (root .env/shell), never drifts
       DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1,backend"
     ports: ["8000:8000"]
     volumes: ["./backend:/app"]         # runserver auto-reloads

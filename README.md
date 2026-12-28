@@ -67,10 +67,10 @@ The planned 2.0 target architecture (hybrid retrieval, re-ranking, a stateless A
 ### Option A: everything in Docker (one command)
 ```bash
 git clone https://github.com/secretJod/DealFlow.git && cd DealFlow
-make up            # same as: docker compose up --build -d --wait
+make up            # needs Docker Compose v2.24+ (env_file required:false); same as: docker compose up --build -d --wait
 ```
 After about 30 s (the first build takes longer), open http://localhost:5173. The API is at :8000 and the AI service at :5001. Migrations run when the backend starts, and healthchecks start the services in order (db → ai → backend → frontend).
-Optional keys: each service reads its own `.env` file if it exists. Copy the matching `.env.example`, then put `GROQ_API_KEY`/`TAVILY_API_KEY` in `ai_service/.env`, `GOOGLE_CLIENT_ID` in `backend/.env`, and `VITE_GOOGLE_CLIENT_ID` in `frontend/.env`.
+Optional keys: each service reads its own `.env` file if it exists. Copy the matching `.env.example`, then put `GROQ_API_KEY`/`TAVILY_API_KEY` in `ai_service/.env`, `GOOGLE_CLIENT_ID` in `backend/.env`, and `VITE_GOOGLE_CLIENT_ID` in `frontend/.env`. `INTERNAL_API_TOKEN` is set once by compose for both services: it defaults to a local dev value, and you can override it in the root `.env`.
 Shortcuts: `make logs`, `make down`, `make createsuperuser` (admin password login), `make clean` (also deletes the DB).
 Code changes reload live: Vite HMR, Django runserver and the Flask debug server.
 
