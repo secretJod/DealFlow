@@ -7,11 +7,12 @@ km), then P25/median/P75 give low/suggested/high.
 from __future__ import annotations
 
 import datetime
+import re
 import statistics
 from urllib.parse import urlparse
 
 from .. import research as R
-from .extract import remove_outliers
+from .extract import NEW_WORDS, remove_outliers
 from .understand import summary, title_of
 
 # Condition multipliers (ADR §8.3.6); comparables with no stated condition are assumed "good".
@@ -94,6 +95,34 @@ def source_of(p: dict) -> dict:
     return out
 
 
+_USED_HINT = re.compile(r"\bused\b|second[- ]?hand|pre[- ]?owned|resale", re.I)
+# A wide range is not a confident range (P0 2026-12-29: ₹28k-₹94k was shown as "high").
+SPREAD_MEDIUM, SPREAD_LOW = 1.6, 2.0
+
+
+def is_new_price_page(p: dict) -> bool:
+    """True when a "used" web point really is a new-price page (on-road / ex-showroom / MRP): ADR 0003 §8."""
+    text = f"{p.get('title') or ''} {p.get('url') or ''}"
+    return bool(NEW_WORDS.search(text)) and not _USED_HINT.search(text)
+
+
+def split_new(used: list[dict], new: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Move web "used" points from new-price pages into the new set (depreciation reference only)."""
+    keep, moved = [], []
+    for p in used:
+        (moved if p.get("kind") not in ("market_used", "listing") and is_new_price_page(p) else keep).append(p)
+    return keep, new + [{**p, "kind": "new"} for p in moved]
+
+
+def cap_confidence(confidence: str, low: float, high: float) -> str:
+    spread = high / low if low else float("inf")
+    if spread > SPREAD_LOW:
+        return "low"
+    if spread > SPREAD_MEDIUM and confidence == "high":
+        return "medium"
+    return confidence
+
+
 def _r(x: float) -> int:
     step = 500 if x >= 20_000 else 100
     return int(round(x / step) * step)
@@ -101,6 +130,7 @@ def _r(x: float) -> int:
 
 def combine(used: list[dict], new: list[dict], listings: list[dict], u: dict,
             web_missing: list[str] | None = None) -> dict:
+    used, new = split_new(used, new)
     used = [{**p, "kind": "market_used" if p.get("kind") == "market_used" else "web_used"} for p in used]
     new = [{**p, "kind": "market_new" if p.get("kind") == "market_new" else "web_new"} for p in new]
     points = []
@@ -134,6 +164,7 @@ def combine(used: list[dict], new: list[dict], listings: list[dict], u: dict,
     domains = {_domain(p["url"]) for p in points}
     n_real = len([p for p in points if p["kind"] != "new_reference"])
     confidence = "high" if n_real >= 5 and len(domains) >= 2 else "medium" if n_real >= 3 else "low"
+    confidence = cap_confidence(confidence, min(q1, med), max(q3, med))
 
     # reasons (3-5 bullets) that reference the seller's details
     web_n = len([p for p in points if p["kind"] == "web_used"])
