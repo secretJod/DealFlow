@@ -9,6 +9,23 @@
 
 DealFlow is a full-stack marketplace where people post items for sale, browse listings, and chat with an AI assistant that helps them find products, get a price idea for something they want to sell, and answers questions about platform policies.
 
+## 🎬 Demo
+
+![DealFlow demo: AI seller broker with live web research, then the AI buyer deal agent](Docs/demo/dealflow-demo.gif)
+
+▶️ Full-quality video (2 min): [Docs/demo/dealflow-demo.mp4](Docs/demo/dealflow-demo.mp4)
+
+| Sell with AI: price from live web research, with sources | Published in one conversation | Buy with AI: deals within your budget |
+|---|---|---|
+| ![Seller price proposal with sources](Docs/demo/seller-price-with-sources.png) | ![Seller ad published](Docs/demo/seller-published.png) | ![Buyer deal cards](Docs/demo/buyer-deals.png) |
+
+**What you're seeing** (recorded on the `release/1.0` build with real Groq and Tavily calls):
+1. **Seller:** *"Honda Shine hai, 2 saal purani, thode scratches, Mumbai"*. The LangGraph agent understands Hinglish, asks only what matters (km, papers), then searches OLX, BikeWale and BikeDekho live. It proposes a price with reasons and clickable sources, collects the photo and contact (with consent), and publishes only when the seller clicks.
+2. **Buyer:** *"second hand bike for college in Mumbai, budget 45 to 60k"*. The deal agent ranks real listings, explains each pick, and refines ("Cheaper", "Only Mumbai").
+3. Both run under one **LangGraph supervisor** with specialised agents (intake, pricing, research, listing search, deal ranking, ad writing, moderation).
+
+Demo listings and photos are placeholder test data in a throwaway database.
+
 ---
 
 ## ✨ Features
