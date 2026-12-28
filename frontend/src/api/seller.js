@@ -1,5 +1,9 @@
 import api from "./client";
 import { createListing } from "./listings";
+import { queryClient } from "../lib/queryClient";
+
+/** A publish changes the listings lists and "my listings" (TanStack Query caches). */
+const published = (data) => { queryClient.invalidateQueries({ queryKey: ["listings"] }); queryClient.invalidateQueries({ queryKey: ["me"] }); return data; };
 
 /*
  * Seller Assistant API (Phase 2A). PROPOSED CONTRACT — mocked in the browser
@@ -135,7 +139,7 @@ export async function publishListing(draft) {
     if (consent && draft.whatsapp) form.append("whatsapp", draft.whatsapp);
     await api.patch(`/api/listings/drafts/${id}/`, form);
     const { data } = await api.post(`/api/listings/drafts/${id}/publish/`, {});
-    return data;
+    return published(data);
   }
   return createListing({
     title: draft.title.trim(),
@@ -272,7 +276,7 @@ export async function saveDraftContact(draftId, { phone, whatsapp }) {
 }
 export async function publishDraft(draftId) {
   const { data } = await api.post(`/api/listings/drafts/${draftId}/publish/`, {});
-  return data;
+  return published(data);
 }
 // Resume after reload: only the draft id and path (no personal data, no token).
 const RESUME_KEY = "df-seller-draft";

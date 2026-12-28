@@ -1,16 +1,18 @@
 import { useState } from "react";
-import { deleteListing, errorMessage } from "../api/listings";
+import { errorMessage } from "../api/listings";
+import { useDeleteListing } from "../api/queries";
 import { Button, Modal, useToast } from "./ui";
 
 /** Confirmation dialog for deleting a listing. Calls onDeleted(id) on success. */
 function ConfirmDelete({ listing, onClose, onDeleted }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const del = useDeleteListing();
 
   const confirm = async () => {
     setBusy(true);
     try {
-      await deleteListing(listing.id);
+      await del.mutateAsync(listing.id);
       toast.success(`“${listing.title}” was deleted.`);
       onDeleted(listing.id);
     } catch (err) {

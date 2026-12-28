@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { getListing, errorMessage } from "../api/listings";
+import { errorMessage } from "../api/listings";
+import { useListing } from "../api/queries";
 import { mediaUrl } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { useAssistant } from "../context/AssistantContext";
@@ -15,25 +16,19 @@ function ListingDetail() {
   const navigate = useNavigate();
   const { username } = useAuth();
   const { openAssistant } = useAssistant();
-  const [state, setState] = useState({ status: "loading", listing: null, error: "" });
   const [confirming, setConfirming] = useState(false);
 
+  const q = useListing(id);
+  const state = q.data
+    ? { status: "ready", listing: q.data, error: "" }
+    : q.isError
+      ? { status: q.error?.response?.status === 404 ? "notfound" : "error", listing: null, error: errorMessage(q.error) }
+      : { status: "loading", listing: null, error: "" };
+  const title = q.data?.title;
   useEffect(() => {
-    const controller = new AbortController();
-    getListing(id, { signal: controller.signal })
-      .then((listing) => {
-        setState({ status: "ready", listing, error: "" });
-        document.title = `${listing.title} · DealFlow`;
-      })
-      .catch((err) => {
-        if (err.name === "CanceledError") return;
-        setState({ status: err.response?.status === 404 ? "notfound" : "error", listing: null, error: errorMessage(err) });
-      });
-    return () => {
-      controller.abort();
-      document.title = "DealFlow · Buy and sell locally";
-    };
-  }, [id]);
+    if (title) document.title = `${title} · DealFlow`;
+    return () => { document.title = "DealFlow · Buy and sell locally"; };
+  }, [title]);
 
   if (state.status === "loading") return <DetailSkeleton />;
   if (state.status !== "ready") {

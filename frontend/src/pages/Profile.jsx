@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { getMyListings, errorMessage } from "../api/listings";
+import { errorMessage } from "../api/listings";
+import { useMyListings } from "../api/queries";
 import { mediaUrl } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { formatPrice, timeAgo } from "../lib/format";
@@ -9,21 +10,16 @@ import ConfirmDelete from "../components/ConfirmDelete";
 
 function Profile() {
   const { username, logout } = useAuth();
-  const [state, setState] = useState({ status: "loading", items: [], error: "" });
-  const [reload, setReload] = useState(0);
   const [toDelete, setToDelete] = useState(null);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    getMyListings(username, { signal: controller.signal })
-      .then((items) => setState({ status: "ready", items, error: "" }))
-      .catch((err) => {
-        if (err.name === "CanceledError") return;
-        if (err.response?.status === 401) return logout();
-        setState({ status: "error", items: [], error: errorMessage(err, "We couldn't load your listings.") });
-      });
-    return () => controller.abort();
-  }, [username, logout, reload]);
+  const q = useMyListings(username);
+  const unauthorized = q.error?.response?.status === 401;
+  useEffect(() => { if (unauthorized) logout(); }, [unauthorized, logout]);
+  const state = q.data
+    ? { status: "ready", items: q.data, error: "" }
+    : q.isError && !unauthorized
+      ? { status: "error", items: [], error: errorMessage(q.error, "We couldn't load your listings.") }
+      : { status: "loading", items: [], error: "" };
 
   const total = state.items.reduce((sum, l) => sum + (Number(l.price) || 0), 0);
 
@@ -52,7 +48,7 @@ function Profile() {
         )}
         {state.status === "error" && (
           <EmptyState tone="danger" icon="alert" title="Something went wrong" description={state.error}
-            action={<Button onClick={() => { setState((s) => ({ ...s, status: "loading" })); setReload((r) => r + 1); }}>Try again</Button>} />
+            action={<Button onClick={() => q.refetch()}>Try again</Button>} />
         )}
         {state.status === "ready" && state.items.length === 0 && (
           <EmptyState icon="tag" title="You haven't listed anything yet" description="Turn things you don't use into cash. It only takes a minute."
@@ -98,7 +94,7 @@ function Profile() {
         <ConfirmDelete
           listing={toDelete}
           onClose={() => setToDelete(null)}
-          onDeleted={(id) => { setToDelete(null); setState((s) => ({ ...s, items: s.items.filter((x) => x.id !== id) })); }}
+          onDeleted={() => setToDelete(null)}
         />
       )}
     </div>
