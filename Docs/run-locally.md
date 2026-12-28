@@ -24,7 +24,7 @@ Each service reads **its own** `.env` file if it exists. Copy the matching `.env
 | File | Variables | Without them |
 |---|---|---|
 | `ai_service/.env` | `GROQ_API_KEY`, `TAVILY_API_KEY`, `SEARCH_PROVIDER=tavily` | The AI replies that it's unavailable; there's no web research |
-| `backend/.env` | `GOOGLE_CLIENT_ID`, `CLOUDINARY_*`, `INTERNAL_API_TOKEN` | No Google sign-in; images are stored locally |
+| `backend/.env` | `GOOGLE_CLIENT_ID`, `CLOUDINARY_*`, `INTERNAL_API_TOKEN` | No Google sign-in; no Cloudinary image uploads; internal AI↔Django calls use the compose default token, if any |
 | `frontend/.env` | `VITE_GOOGLE_CLIENT_ID` (the **same** ID as the backend) | The Google button is hidden or fails |
 
 Compose sets `DATABASE_URL` and the service URLs itself. After changing a `.env`, run `make up` again. Google Cloud setup: [auth/google-sign-in.md §3](auth/google-sign-in.md#3-client-setup-google-cloud-one-time-about-10-minutes).
