@@ -31,7 +31,9 @@ services:
     depends_on:
       db: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:5001/health',timeout=3)"]
+      # liveness: any HTTP answer counts. /health returns 503 without GROQ_API_KEY (by design, #76),
+      # and the stack must still start on a clean clone with no keys.
+      test: ["CMD", "python", "-c", "import urllib.request as u,urllib.error as e\ntry: u.urlopen('http://localhost:5001/health',timeout=3)\nexcept e.HTTPError: pass"]
       interval: 5s
       timeout: 5s
       retries: 30
