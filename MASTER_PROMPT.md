@@ -86,3 +86,6 @@ The seller describes the item in one free-text message (e.g. "my bike honda 2 ye
 - Buyers talk to the AI broker-style; it asks budget and needs, finds and ranks the best real deals (with reasons vs market price), supports refining, never invents listings.
 - The assistant is a LangGraph supervisor routing to specialised agents (intake, pricing, research, listing search, deal ranking, ad writing, moderation), each provider-pluggable.
 - Google Sign-In to be live in the local preview for client testing.
+
+## Change: TanStack Query (set 2026-12-28)
+- Frontend uses TanStack Query for server data (listings, search, drafts, profile) on top of Axios; agent chat flows stay as they are.
