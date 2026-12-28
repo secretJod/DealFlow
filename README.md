@@ -62,7 +62,7 @@ The planned 2.0 target architecture (hybrid retrieval, re-ranking, a stateless A
 
 ## 🚀 Run it locally
 
-**Prerequisites:** Option A needs only **Docker** (Docker Desktop on macOS/Windows). Option B also needs Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node 20. API keys are optional: without a [Groq key](https://console.groq.com/keys) the AI replies that it's unavailable, and without Google IDs sign-in is off. Full guide: [`Docs/run-locally.md`](Docs/run-locally.md).
+**Prerequisites:** Option A needs only **Docker** with Compose **v2.24+** (Docker Desktop on macOS/Windows). Option B also needs Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node 20. API keys are optional: without a [Groq key](https://console.groq.com/keys) the AI replies that it's unavailable, and without Google IDs sign-in is off. Full guide: [`Docs/run-locally.md`](Docs/run-locally.md).
 
 ### Option A: everything in Docker (one command)
 ```bash

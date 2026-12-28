@@ -33,7 +33,7 @@ When debug is off, secure cookies and `SECURE_PROXY_SSL_HEADER` (Render terminat
 | File | Put here |
 |---|---|
 | `ai_service/.env` | `GROQ_API_KEY`, `TAVILY_API_KEY`, `SEARCH_PROVIDER` |
-| `backend/.env` | `GOOGLE_CLIENT_ID`, `CLOUDINARY_*`, `INTERNAL_API_TOKEN` |
+| `backend/.env` | `GOOGLE_CLIENT_ID`, `CLOUDINARY_*` (`INTERNAL_API_TOKEN` is set by compose; override it in a root `.env`) |
 | `frontend/.env` | `VITE_GOOGLE_CLIENT_ID` |
 
 docker-compose's `environment:` sets `DATABASE_URL` and the service URLs, overriding the `.env` files. Full guide: [run-locally.md](run-locally.md).

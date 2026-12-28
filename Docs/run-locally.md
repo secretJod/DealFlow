@@ -5,7 +5,7 @@
 ## 1. Start
 ```bash
 git clone https://github.com/secretJod/DealFlow.git && cd DealFlow
-make up        # = docker compose up --build -d --wait
+make up        # = docker compose up --build -d --wait  (needs Docker Compose v2.24+)
 ```
 | Open | URL |
 |---|---|
@@ -24,10 +24,10 @@ Each service reads **its own** `.env` file if it exists. Copy the matching `.env
 | File | Variables | Without them |
 |---|---|---|
 | `ai_service/.env` | `GROQ_API_KEY`, `TAVILY_API_KEY`, `SEARCH_PROVIDER=tavily` | The AI replies that it's unavailable; there's no web research |
-| `backend/.env` | `GOOGLE_CLIENT_ID`, `CLOUDINARY_*`, `INTERNAL_API_TOKEN` | No Google sign-in; no Cloudinary image uploads. `INTERNAL_API_TOKEN`: compose doesn't set it, so put the **same** value in `backend/.env` **and** `ai_service/.env`, or leave it blank in both |
+| `backend/.env` | `GOOGLE_CLIENT_ID`, `CLOUDINARY_*` | No Google sign-in; no Cloudinary image uploads |
 | `frontend/.env` | `VITE_GOOGLE_CLIENT_ID` (the **same** ID as the backend) | The Google button is hidden or fails |
 
-Compose sets `DATABASE_URL` and the service URLs itself. After changing a `.env`, run `make up` again. Google Cloud setup: [auth/google-sign-in.md §3](auth/google-sign-in.md#3-client-setup-google-cloud-one-time-about-10-minutes).
+Compose sets `DATABASE_URL`, the service URLs and `INTERNAL_API_TOKEN` (default `local-dev-internal-token`, the same for backend and AI) itself. To override the token, set `INTERNAL_API_TOKEN` in a root `.env`; don't put it in the service `.env` files. After changing a `.env`, run `make up` again. Google Cloud setup: [auth/google-sign-in.md §3](auth/google-sign-in.md#3-client-setup-google-cloud-one-time-about-10-minutes).
 
 ## 3. Everyday commands
 | Command | Does |
@@ -49,7 +49,7 @@ Compose sets `DATABASE_URL` and the service URLs itself. After changing a `.env`
 | Problem | Fix |
 |---|---|
 | `make up` fails with "port is already allocated" | Something else is using 5173, 8000, 5001 or 5432. Stop it, or use `DB_PORT=5433 make up` for the DB. |
-| A service is unhealthy | `make ps`, then `make logs`. For the backend it's usually a failed migration. For the AI service it's usually still inside its start period (20 s + up to 30 retries), or a bad value in `ai_service/.env`. Models are downloaded during `docker compose build`, not at runtime. |
+| A service is unhealthy | `make ps`, then `make logs`. For the backend it's usually a failed migration. For the AI service it's usually still inside its start period (20 s + up to 30 retries). The healthcheck only checks liveness, so a missing `GROQ_API_KEY` doesn't block startup; `/health` then returns **503**, which is expected. Models are downloaded during `docker compose build`, not at runtime. |
 | Google button: `origin_mismatch` | Add `http://localhost:5173` under Authorized JavaScript origins |
 | Signed out after every reload | `GOOGLE_CLIENT_ID` (backend) ≠ `VITE_GOOGLE_CLIENT_ID` (frontend), or one of them is missing |
 | Build hangs on PyPI or npm | Docker's network/DNS. See the README troubleshooting section (Docker Desktop proxy/DNS) |
