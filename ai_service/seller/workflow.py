@@ -319,10 +319,12 @@ def make_write_ad_node(writer: Callable | None):
     def write_ad(state: SellerState):
         """Polish title/description for BOTH paths. No interrupt; regenerates only when facts change or on rewrite."""
         fields, photos = state.get("fields", {}), state.get("photos", 0)
-        key = AW.facts_key(AW.ad_facts(fields, photos))
+        notes = [state.get("free_text") or ""] + list(state.get("extra_details") or [])   # seller's own words
+        key = AW.facts_key(AW.ad_facts(fields, photos, notes))
         if state.get("ad_facts_key") == key and not state.get("rewrite_requested"):
             return {}
-        res = AW.write_ad(fields, photos, writer)
+        avoid = [state.get("ai_text")] if state.get("rewrite_requested") else None
+        res = AW.write_ad(fields, photos, writer, notes=notes, avoid=avoid)
         upd = {"ai_text": res["ai"], "ad_status": res["status"], "ad_facts_key": key, "rewrite_requested": False,
                "ad_usage": {"status": res["status"], "problems": res.get("problems", []), **(res.get("usage") or {}),
                             "runs": (state.get("ad_usage") or {}).get("runs", 0) + (1 if writer else 0)}}
