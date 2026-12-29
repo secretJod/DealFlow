@@ -27,6 +27,7 @@ from .agent import clarify as AC
 from .agent import combine as AX
 from .agent import extract as AE
 from .agent import plan as AP
+from .agent import slots as AS
 from .agent import understand as AU
 
 log = logging.getLogger("seller.workflow")
@@ -74,7 +75,9 @@ class SellerState(TypedDict, total=False):
     clarify_asked: list[str]
     clarify_turns: int
     clarify_done: bool                  # seller said "that's all / bas" (ADR 0003 §9 stop rule)
-    unknown_slots: list[str]            # "don't know": never asked again
+    unknown_slots: list[str]            # "don't know": never asked again (never a REQUIRED slot)
+    details_confirmed: bool             # ADR 0003 §10.3: summary card confirmed -> research may start
+    help_fields: list[str]              # REQUIRED slots the seller said "don't know" to (help mode)
     corrected: bool                     # last answer changed a known slot -> "Updated: …"
     agent_failed: bool                  # LLM+rules couldn't read the item: fall back to collect_details
     extra_merged: int                   # extra_details already merged into understood
@@ -462,7 +465,7 @@ def _edit_understood(state, ev, at_decide=False):
     if not edits:
         return {"notice": ""}
     before = dict(state.get("understood") or {})
-    u = AU.merge(before, AU._clean_llm(edits), override=True)
+    u = AU.normalize(AU.merge(before, AU._clean_llm(edits), override=True))
     upd = {**_apply_understood(state, u), "notice": "Updated."}
     if at_decide:
         critical = set(AC.critical_fields(u)) | {"age_months", "year", "condition"}
@@ -535,8 +538,12 @@ def make_clarify_node(agent: Agent):
             return {"clarify_done": True}
         reply, choices = _broker_reply(agent, u, ask, bool(state.get("corrected")))
         ack = AC.ack(u, bool(state.get("corrected")))
-        ev = interrupt({"node": "clarify", "reply": _prefix(state, reply),
-                        "ui": {"type": "clarify", "ack": ack, "fields": ask, "choices": choices}, "actions": []})
+        ui = {"type": "clarify", "ack": ack, "fields": ask, "choices": choices}
+        helped = [f for f in (state.get("help_fields") or []) if f in ask]
+        if helped:   # §10.4 help mode: chips + where to look + photo, never a skip
+            ui["help"] = {"fields": helped, "chips": {f: AC.choices_for(f, u) for f in helped},
+                          "tips": AC.help_for(helped), "photo": True}
+        ev = interrupt({"node": "clarify", "reply": _prefix(state, reply), "ui": ui, "actions": []})
         upd = _flag_update(state, ev)
         if upd:
             return upd
@@ -550,7 +557,8 @@ def make_clarify_node(agent: Agent):
             req = AC.required_missing(u)
             if any(g in req for g in gone):
                 gone = [g for g in gone if g not in req]
-                return {"clarify_asked": asked, "clarify_turns": turns, "notice": AC.help_for([g for g in ask if g in req]), "corrected": False,
+                return {"clarify_asked": asked, "clarify_turns": turns, "notice": AC.help_for([g for g in ask if g in req]),
+                        "help_fields": [g for g in ask if g in req], "corrected": False,
                         "unknown_slots": list(dict.fromkeys(unknown + gone))}
             return {"clarify_asked": asked, "clarify_turns": turns, "notice": "", "corrected": False,
                     "unknown_slots": list(dict.fromkeys(unknown + gone))}
@@ -566,6 +574,7 @@ def make_clarify_node(agent: Agent):
         for f in ask:                         # bare / chip answers for the per-type required slots
             if f != "model" and not AC.slot_filled(new, f):
                 new.update({k: v for k, v in AC.parse_slot(f, text).items() if new.get(k) in (None, "", [])})
+        new = AU.normalize(new)
         if "model" in ask and not new.get("model") and not AC.DONT_KNOW_RE.search(text) \
                 and not AC.STOP_RE.search(text):
             # a short bare answer ("Shine") is the model; longer text without one stays unknown
@@ -579,11 +588,37 @@ def make_clarify_node(agent: Agent):
         corrected = any(u.get(k) not in (None, "", []) and new.get(k) != u.get(k)
                         for k in ("model", "year", "age_months", "km", "condition", "city", "storage"))
         return {**_apply_understood(state, new), "clarify_asked": asked, "clarify_turns": turns, "notice": help_notice,
+                "help_fields": [f for f in dk if f in req], "details_confirmed": False,
                 "unknown_slots": list(dict.fromkeys(unknown)), "corrected": corrected,
                 "clarify_done": AC.is_stop(text, any(new.get(k) not in (None, "", []) and new.get(k) != u.get(k)
                                                      for k in new)),
                 "timings_ms": _timed(state, "clarify_understand", start)}
     return clarify
+
+
+def confirm_details(state: SellerState):
+    """ADR 0003 §10.5: show the collected details; research starts only after the seller confirms."""
+    u = state.get("understood") or {}
+    card = AS.summary_card(u)
+    ev = interrupt({"node": "confirm_details", "reply": _prefix(state, "Here's what I have. Is this right?"),
+                    "ui": card, "actions": []})
+    upd = _flag_update(state, ev)
+    if upd:
+        return upd
+    if ev.get("type") == "edit_understood":
+        return {**_edit_understood(state, ev), "details_confirmed": False, "clarify_done": False}
+    if ev.get("type") in ("confirm_details", "confirm"):
+        if AS.missing_required(u):
+            return {"notice": "A few details are still missing."}
+        return {"details_confirmed": True, "notice": ""}
+    return {}
+
+
+def route_confirm(state) -> str:
+    if needs_clarify(state):
+        return "clarify"
+    return "agent_research" if AS.ready_for_research(state.get("understood") or {}, bool(state.get("details_confirmed"))) \
+        else "confirm_details"
 
 
 def make_agent_research_node(agent: Agent):
@@ -734,11 +769,11 @@ def route_understand(state) -> str:
         return "understand"
     if needs_clarify(state):
         return "clarify"
-    return "agent_research"
+    return route_confirm(state)
 
 
 def route_clarify(state) -> str:
-    return "clarify" if needs_clarify(state) else "agent_research"
+    return "clarify" if needs_clarify(state) else route_confirm(state)
 
 
 def route_agent_research(state) -> str:
@@ -830,6 +865,7 @@ def build_graph(checkpointer=None, *, research_fn: Callable | None = None, llm: 
     if on:
         g.add_node("understand", make_understand_node(agent))
         g.add_node("clarify", make_clarify_node(agent))
+        g.add_node("confirm_details", confirm_details)
         g.add_node("agent_research", make_agent_research_node(agent))
         g.add_node("kb_lookup", make_kb_node(agent))
         g.add_node("plan_queries", make_plan_node(agent))
@@ -837,8 +873,9 @@ def build_graph(checkpointer=None, *, research_fn: Callable | None = None, llm: 
         g.add_node("extract_prices", make_extract_node(agent))
         g.add_node("combine", make_combine_node(agent))
         g.add_conditional_edges("understand", route_understand,
-                                ["understand", "clarify", "agent_research", "collect_details"])
-        g.add_conditional_edges("clarify", route_clarify, ["clarify", "agent_research"])
+                                ["understand", "clarify", "confirm_details", "agent_research", "collect_details"])
+        g.add_conditional_edges("clarify", route_clarify, ["clarify", "confirm_details", "agent_research"])
+        g.add_conditional_edges("confirm_details", route_confirm, ["clarify", "confirm_details", "agent_research"])
         g.add_conditional_edges("agent_research", route_agent_research,
                                 ["agent_research", "kb_lookup", "collect_details"])
         g.add_conditional_edges("kb_lookup", route_kb, ["combine", "plan_queries"])

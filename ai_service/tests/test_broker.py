@@ -24,7 +24,7 @@ def test_hinglish_bike_example():
     u = r["understood"]
     assert (u["brand"], u["model"], u["age_months"], u["city"]) == ("Honda", "Shine", 24, "Mumbai")
     assert u["condition"] == "good" and u["defects"]
-    assert r["state"]["node"] == "clarify" and r["ui"]["fields"] == ["km", "accessories"]
+    assert r["state"]["node"] == "clarify" and r["ui"]["fields"] == ["km"]     # §10: required slots only
     assert r["ui"]["ack"].startswith("Got it: Honda Shine") and "Mumbai" in r["reply"]
     assert "model" not in r["ui"]["fields"]          # never re-ask a known slot
 
@@ -37,7 +37,9 @@ def test_out_of_order_details_across_messages():
     assert r["understood"]["age_months"] == 36 and r["understood"]["city"] == "Pune"
     r = step(gr, 2, {"type": "answer", "text": "Unicorn, 30000 km"})
     assert r["understood"]["model"] == "Unicorn" and r["understood"]["km"] == 30000
-    assert r["state"]["node"] == "research"
+    assert r["state"]["node"] == "clarify" and r["ui"]["fields"] == ["condition"]
+    r = step(gr, 2, {"type": "answer", "text": "good"})
+    assert r["state"]["node"] == "confirm_details" and r["ui"]["type"] == "details_summary"
 
 
 def test_correction_overwrites_and_says_updated():
@@ -48,23 +50,24 @@ def test_correction_overwrites_and_says_updated():
     assert r["ui"]["ack"].startswith("Updated: ")
 
 
-def test_dont_know_marks_unknown_and_never_asks_again():
+def test_dont_know_on_required_slot_gives_help_never_skips():
     gr = g()
-    start(gr, 4, "Honda Shine 2 saal purani Mumbai")
+    start(gr, 4, "Honda Shine 2 saal purani Mumbai good condition")
     r = step(gr, 4, {"type": "answer", "text": "km pata nahi"})
-    assert "km" in r["state"]["unknown_slots"] and r["state"]["node"] == "research"
+    assert "km" not in r["state"].get("unknown_slots", []) and r["state"]["node"] == "clarify"
+    assert r["ui"]["help"]["photo"] is True and "km" in r["ui"]["help"]["fields"] and "odometer" in r["reply"]
 
 
 def test_skip_event_single_field_and_all_fields():
     gr = g()
     r = start(gr, 5, "I want to sell my Samsung phone in Delhi")
     assert r["ui"]["fields"] == ["model", "storage"]
-    r = step(gr, 5, {"type": "skip", "field": "storage"})
-    assert r["state"]["unknown_slots"] == ["storage"]
+    r = step(gr, 5, {"type": "skip", "field": "storage"})          # §10.4: skip on a required slot is ignored
+    assert not r["state"].get("unknown_slots") and r["state"]["node"] == "clarify"
     gr2 = g()
     start(gr2, 6, "I want to sell my Samsung phone in Delhi")
     r = step(gr2, 6, {"type": "skip"})
-    assert set(r["state"]["unknown_slots"]) == {"model", "storage"} and r["state"]["node"] == "research"
+    assert not r["state"].get("unknown_slots") and r["state"]["node"] == "clarify" and r["ui"]["help"]["photo"]
 
 
 def test_turn_cap_and_bas():
@@ -78,9 +81,8 @@ def test_turn_cap_and_bas():
     # P0 2026-12-29: no make/model for a vehicle -> keep asking, never research
     assert r["state"]["node"] == "clarify" and "model" in r["ui"]["fields"]
     gr2 = g()
-    start(gr2, 8, "selling a Honda Shine")
-    r = step(gr2, 8, {"type": "answer", "text": "bas, that's all"})
-    assert r["state"]["node"] == "research"
+    r = start(gr2, 8, "Honda Shine 2023, 18000 km, good condition, Mumbai")
+    assert r["state"]["node"] == "confirm_details"
     gr3 = g()
     start(gr3, 9, "selling a Honda bike")
     r = step(gr3, 9, {"type": "answer", "text": "bas, that's all"})
@@ -103,9 +105,10 @@ def test_car_dont_know_model_reasks_with_chips_and_help():
 
 def test_next_slots_priority_and_new_slot_rules():
     u = {"category": "Mobiles", "brand": "Apple", "model": "iPhone 13"}
-    assert AC.next_slots(u) == ["storage", "has_bill"]
-    assert AC.next_slots({**u, "storage": "128GB"}) == []           # critical done -> stop
-    assert AC.next_slots(u, unknown=["storage"]) == []
+    assert AC.next_slots(u) == ["storage", "age_months"]           # §10 mobile schema order
+    full = {**u, "storage": "128GB", "age_months": 12, "condition": "good", "has_bill": "yes"}
+    assert AC.next_slots(full) == []                                 # all required -> stop
+    assert AC.next_slots(u, unknown=["storage"])[0] == "storage"     # "don't know" never skips a required slot
     r = AU.rules("iphone 13 128gb bill hai, 6 months warranty left, expecting 45k")
     assert r["has_bill"] == "yes" and r["warranty_months"] == 6 and r["expected_price"] == 45000
     assert AU.rules("no bill, warranty khatam")["has_bill"] == "no"
@@ -122,7 +125,7 @@ def test_llm_only_phrases_and_bad_phrasing_falls_back():
         raise RuntimeError("rules only")
     gr = W.build_graph(InMemorySaver(), agent=W.Agent(llm_json=llm, fetch=FakeFetch(), comparables=lambda q: []))
     r = start(gr, 9, "Honda Shine hai, 2 saal purani, Mumbai")
-    assert r["reply"].endswith("Kitne km chali hai?") and r["ui"]["fields"] == ["km", "accessories"]
+    assert r["reply"].endswith("Kitne km chali hai?") and r["ui"]["fields"] == ["km", "condition"]
     assert "broker_turn" in calls
 
 
@@ -145,3 +148,71 @@ def test_dont_know_named_field_only():
     assert AC.dont_know_fields("km pata nahi", ["km", "accessories"], {}) == ["km"]
     assert AC.dont_know_fields("pata nahi", ["km", "accessories"], {}) == ["km", "accessories"]
     assert AC.dont_know_fields("box hai, km pata nahi", ["km", "accessories"], {"accessories": ["box"]}) == ["km"]
+
+
+# ------------------------------------------------------------------ client requirement 2026-12-29 (ADR 0003 §10)
+from seller.agent import extract as AE  # noqa: E402
+from seller.agent import plan as AP  # noqa: E402
+
+
+def _research_calls(gr):
+    return gr.agent_fetch.calls if hasattr(gr, "agent_fetch") else None
+
+
+def test_bike_without_model_never_searches_car_sites_or_prices():
+    gr = g()
+    r = start(gr, 20, "bike bechni hai")
+    assert r["understood"]["item_type"] == "bike" and r["state"]["node"] == "clarify"
+    assert r["ui"]["fields"][:2] == ["brand", "model"]
+    r = step(gr, 20, {"type": "answer", "text": "I dont know"})
+    assert r["state"]["node"] == "clarify" and r["ui"]["help"]["photo"] and "proposal" not in r
+    u = {"category": "Vehicles", "item_type": "bike"}
+    assert AP.plan(u, 1)[0] == []                                   # never search with only the category
+    car_pages = [{"url": "https://www.cardekho.com/used-cars+in+mumbai", "title": "Used Cars in Mumbai",
+                  "content": "Honda City ₹5 lakh"}]
+    assert AE.comparable_pages(car_pages, {**u, "brand": "Honda", "model": "City"}) == []
+
+
+def test_bike_query_and_domains_use_type_brand_model_year():
+    u = {"category": "Vehicles", "item_type": "bike", "brand": "Honda", "model": "Shine", "year": 2022}
+    qs, domains, _ = AP.plan(u, 1)
+    assert all("bike" in q.lower() and "shine" in q.lower() for q in qs[:2]) and any("2022" in q for q in qs)
+    assert "bikedekho.com" in domains and "cardekho.com" not in domains and "carwale.com" not in domains
+
+
+def test_car_requires_fuel_and_transmission_then_summary_card():
+    gr = g()
+    r = start(gr, 21, "Maruti Swift 2018, 45000 km, good condition, Delhi")
+    assert r["understood"]["item_type"] == "car" and r["ui"]["fields"] == ["fuel", "transmission"]
+    assert "petrol" in r["ui"]["choices"]["fuel"]
+    r = step(gr, 21, {"type": "answer", "text": "petrol, manual"})
+    assert r["state"]["node"] == "confirm_details"
+    card = r["ui"]
+    assert card["type"] == "details_summary" and card["item_type"] == "car" and card["missing"] == []
+    assert card["details"]["fuel"] == "petrol" and card["details"]["transmission"] == "manual"
+    r = step(gr, 21, {"type": "edit_understood", "fields": {"km": 52000}})
+    assert r["state"]["node"] == "confirm_details" and r["ui"]["details"]["km"] == 52000
+    r = step(gr, 21, {"type": "confirm_details"})
+    assert r["state"]["node"] == "research"
+
+
+def test_mobile_flow_asks_storage_age_and_bill_box():
+    gr = g()
+    r = start(gr, 22, "iPhone 13 good condition")
+    assert r["understood"]["item_type"] == "mobile" and r["ui"]["fields"] == ["storage", "age_months"]
+    r = step(gr, 22, {"type": "answer", "text": "128, 1-2y"})
+    assert r["ui"]["fields"] == ["has_bill_box"]
+    r = step(gr, 22, {"type": "answer", "text": "both"})
+    assert r["state"]["node"] == "confirm_details" and r["ui"]["details"]["has_bill_box"] == "both"
+
+
+def test_furniture_flow_asks_material_age_condition_city():
+    gr = g()
+    r = start(gr, 23, "sofa bechna hai")
+    assert r["understood"]["item_type"] == "furniture"
+    assert r["ui"]["fields"] == ["material_or_size", "age_months"]
+    assert r["understood"]["what"] == "sofa"
+    r = step(gr, 23, {"type": "answer", "text": "wooden, 3-5y"})
+    assert r["ui"]["fields"] == ["condition", "city"]
+    r = step(gr, 23, {"type": "answer", "text": "good, Pune"})
+    assert r["state"]["node"] == "confirm_details" and r["ui"]["details"]["material_or_size"] == "wooden"

@@ -50,7 +50,7 @@ BIKE_SITE_RE = re.compile(r"bikedekho|bikewale|\bused[- ](?:bikes?|scooters?)\b|
 
 
 def subtype_mismatch(page: dict, u: dict) -> bool:
-    vt = u.get("vehicle_type") if u.get("category") == "Vehicles" else None
+    vt = u.get("item_type") if u.get("category") == "Vehicles" else None
     hay = f"{page.get('url', '')} {page.get('title', '')}"
     if vt in ("bike", "scooter"):
         return bool(CAR_SITE_RE.search(hay))
@@ -146,7 +146,7 @@ def extract_prices(pages: list[dict], u: dict, llm_json: Callable | None = None,
     pages = [p for p in pages if p.get("content")]
     before = len(pages)
     pages = comparable_pages(pages, u)
-    usage["dropped_pages"] = before - len(pages)
+    usage["dropped_mismatch"] = before - len(pages)   # ADR 0003 §10.6
     with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(pages) or 1))) as pool:
         results = list(pool.map(one, pages))
     usage["llm_pages"] = sum(1 for _, src in results if src == "llm")      # counted after the pool (no races)

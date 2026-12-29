@@ -199,8 +199,10 @@ def to_proposal(g, d, fetch):
     assert r["ui"]["ack"].startswith("Got it: ") and "Mumbai" in r["ui"]["ack"]
     assert r["understood"]["city"] == "Mumbai" and "free_text" not in r["state"]
     r = step(g, d, {"type": "answer", "text": "Shine, around 18000 km"})
-    assert r["state"]["node"] == "research" and "reserve_research_attempt" in r["actions"]
     assert r["understood"]["model"] == "Shine" and r["understood"]["km"] == 18000
+    assert r["state"]["node"] == "confirm_details" and r["ui"]["type"] == "details_summary"   # §10.5
+    r = step(g, d, {"type": "confirm_details"})
+    assert r["state"]["node"] == "research" and "reserve_research_attempt" in r["actions"]
     return step(g, d, {"type": "research"})
 
 
@@ -223,7 +225,7 @@ def test_clarify_not_asked_when_everything_critical_was_said():
     step(g, 2, {"type": "hello"})
     step(g, 2, {"type": "choose", "path": "help"})
     r = step(g, 2, {"type": "answer", "text": "honda shine 2023 18000 km good condition pune"})
-    assert r["state"]["node"] == "research"
+    assert r["state"]["node"] == "confirm_details"                   # summary card before research (§10.5)
 
 
 def test_retry_researches_with_new_queries():
@@ -261,7 +263,8 @@ def test_edit_understood_at_clarify():
     step(g, 6, {"type": "choose", "path": "help"})
     step(g, 6, {"type": "answer", "text": "my bike honda 2 years old mumbai"})
     r = step(g, 6, {"type": "edit_understood", "fields": {"model": "SP 125", "km": 9000}})
-    assert r["understood"]["model"] == "SP 125" and r["state"]["node"] == "research"
+    assert r["understood"]["model"] == "SP 125" and r["state"]["node"] == "clarify"
+    assert r["ui"]["fields"] == ["condition"]
 
 
 def test_unreadable_text_twice_falls_back_to_questions():

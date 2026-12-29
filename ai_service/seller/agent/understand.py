@@ -11,8 +11,8 @@ from typing import Callable
 
 KEYS = ("category", "brand", "model", "variant", "year", "age_months", "km", "usage", "condition", "defects",
         "city", "accessories", "storage", "has_bill", "warranty_months", "reason_for_selling", "expected_price",
-        "confidence", "vehicle_type", "fuel", "transmission", "working", "material", "item", "size", "owners",
-        "insurance")
+        "confidence", "item_type", "fuel", "transmission", "working", "material_or_size", "what", "owners",
+        "insurance", "papers", "accident_history", "has_bill_box")
 CONDITIONS = ("new", "like_new", "good", "fair", "poor")
 CATEGORIES = ("Vehicles", "Mobiles", "Electronics", "Furniture", "Fashion", "Home", "Books", "Sports", "Other")
 
@@ -66,6 +66,34 @@ VEHICLE_TYPE_WORDS = {
 }
 CAR_BRANDS = {"maruti", "hyundai", "tata", "mahindra", "toyota", "kia", "mg", "skoda", "volkswagen"}
 BIKE_BRANDS = {"hero", "bajaj", "royal enfield", "yamaha", "ktm"}
+
+
+ITEM_TYPE_OF_CATEGORY = {"Mobiles": "mobile", "Electronics": "electronics", "Furniture": "furniture"}
+
+
+def normalize(u: dict) -> dict:
+    """Fill the ADR 0003 §10 slot names from what was understood (never invents a value)."""
+    u = dict(u)
+    if not u.get("item_type") and u.get("category"):
+        if u["category"] == "Vehicles":
+            vt = vehicle_type_of(" ".join(str(u.get(k) or "") for k in ("model", "variant")), u.get("brand"))
+            if vt:
+                u["item_type"] = vt
+        else:
+            u["item_type"] = ITEM_TYPE_OF_CATEGORY.get(u["category"], "other")
+    if not u.get("has_bill_box") and (u.get("has_bill") or "box" in (u.get("accessories") or [])):
+        bill, box = u.get("has_bill") == "yes", "box" in (u.get("accessories") or [])
+        if bill or box:
+            u["has_bill_box"] = "both" if bill and box else "bill" if bill else "box"
+    if not u.get("papers") and "papers" in (u.get("accessories") or []):
+        u["papers"] = "yes"
+    if u.get("item_type") in ("furniture", "other") and not u.get("what"):
+        name = title_of(u)
+        if name:
+            u["what"] = name
+    if u.get("item_type") == "furniture" and not u.get("material_or_size") and u.get("variant"):
+        u["material_or_size"] = u["variant"]
+    return u
 
 
 def vehicle_type_of(text: str, brand: str | None = None) -> str | None:
@@ -145,15 +173,18 @@ def rules(text: str) -> dict:
                 out["model"] += " " + m.group(1).title()
     # category
     for cat, words in CATEGORY_WORDS.items():
-        if any(_has(t, w) for w in words):
+        hit = next((w for w in words if _has(t, w)), None)
+        if hit:
             out["category"] = cat
+            if cat == "Furniture":
+                out["what"] = hit
             break
     if "category" not in out and brand:
         out["category"] = BRANDS[brand][0]
     if out.get("category") == "Vehicles":
         vt = vehicle_type_of(t, brand)
         if vt:
-            out["vehicle_type"] = vt
+            out["item_type"] = vt
         for name, pat in (("electric", r"\belectric\b|\bev\b"), ("cng", r"\bcng\b"), ("diesel", r"diesel"),
                           ("petrol", r"petrol")):
             if re.search(pat, t):
@@ -168,9 +199,9 @@ def rules(text: str) -> dict:
             out["owners"] = {"1st": 1, "first": 1, "single": 1, "2nd": 2, "second": 2}.get(m.group(1), 3)
     m = re.search(r"wood(?:en)?|sheesham|teak|metal|steel|plastic|glass|leather|fabric|cane", t)
     if m and out.get("category") in ("Furniture", None):
-        out["material"] = m.group(0)
+        out["material_or_size"] = m.group(0)
     if re.search(r"not working|kharab|dead", t):
-        out["working"] = "not working"
+        out["working"] = "no"
     elif re.search(r"working fine|fully working|all working|perfectly working|chalu", t):
         out["working"] = "yes"
     m = re.search(r"(\d)\s*(?:-\s*)?seater", t)
@@ -347,8 +378,8 @@ def understand(text: str, prior: dict | None = None, llm_json: Callable | None =
         if "year" in combined and "age_months" not in combined:
             prior.pop("age_months", None)    # recomputed from the new year by merge()
         out = merge(merge(prior, combined, override=True), lists)
-        return out, usage
-    return merge(prior, combined), usage
+        return normalize(out), usage
+    return normalize(merge(prior, combined)), usage
 
 
 def title_of(u: dict) -> str:

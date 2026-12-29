@@ -47,6 +47,8 @@ def proposal(g, d):
     step(g, d, {"type": "hello"})
     step(g, d, {"type": "choose", "path": "help"})
     r = step(g, d, {"type": "answer", "text": "Honda Shine 2024, 15000 km, good condition, Mumbai"})
+    assert r["state"]["node"] == "confirm_details", r["ui"]
+    r = step(g, d, {"type": "confirm_details"})
     assert r["state"]["node"] == "research"
     return step(g, d, {"type": "research"})
 

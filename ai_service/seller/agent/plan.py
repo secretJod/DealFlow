@@ -22,7 +22,7 @@ VEHICLE_DOMAINS = {
 
 def domains_for(u: dict) -> list[str] | None:
     if u.get("category") == "Vehicles":
-        vt = u.get("vehicle_type") or vehicle_type_of(title_of(u), u.get("brand"))
+        vt = u.get("item_type") or vehicle_type_of(title_of(u), u.get("brand"))
         return VEHICLE_DOMAINS.get(vt) if vt else None     # unknown sub-type: never default to car sites
     return DOMAINS.get(u.get("category") or "")
 
@@ -30,10 +30,10 @@ def domains_for(u: dict) -> list[str] | None:
 def item_name(u: dict) -> str:
     """Searchable name: brand/model (+ the vehicle sub-type). Never just the category (P0 2026-12-29)."""
     name = title_of(u)
-    vt = (u.get("vehicle_type") or vehicle_type_of(name, u.get("brand"))) if u.get("category") == "Vehicles" else None
+    vt = (u.get("item_type") or vehicle_type_of(name, u.get("brand"))) if u.get("category") == "Vehicles" else None
     if vt and vt not in name.lower():
         name = f"{name} {vt}".strip()
-    if u.get("fuel") and u.get("vehicle_type") == "car":
+    if u.get("fuel") and u.get("item_type") == "car":
         name = f"{name} {u['fuel']}"
     return name if (u.get("brand") or u.get("model")) else ""
 
