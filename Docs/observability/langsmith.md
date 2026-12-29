@@ -2,21 +2,21 @@
 
 LangSmith records a **trace** for each AI run: the seller assistant (LangGraph research agent) and the buyer deal agent. A trace shows each node and helper call with its inputs, outputs, latency and tokens. Use it to see *why* a proposal or a buyer reply came out the way it did. Issue: #234.
 
-> Status: the env wiring (DevOps) and the run tags plus `@traceable` (Backend) for #234 are still in progress. Any value marked **(pending)** will be confirmed against their PRs before merge.
+> Status: env names and projects confirmed by DevOps (branch `feat/234-langsmith`). Run tags and `@traceable` (Backend) are still in progress; values marked **(pending)** will be confirmed before merge.
 
 ## 1. Turn it on
 Tracing is **off unless a key is set**. With no key, the code doesn't trace at all and makes no network calls.
 
-| Variable | Value | Where |
+| Variable | Value | Notes |
 |---|---|---|
-| `LANGSMITH_TRACING` | `true` | prod secret env, Codespaces secret, local `ai_service/.env` |
-| `LANGSMITH_API_KEY` | your key (smith.langchain.com → Settings → API Keys) | **secret**, never committed; `.env.example` lists only the name |
-| `LANGSMITH_PROJECT` | e.g. `dealflow-prod`, `dealflow-dev` **(pending)** | same places |
-| `LANGSMITH_ENDPOINT` | only for the EU region: `https://eu.api.smith.langchain.com` | optional |
+| `LANGSMITH_API_KEY` | your key (smith.langchain.com → Settings → API Keys) | **secret**, never committed; `.env.example` has the name only |
+| `LANGSMITH_TRACING` | `true` | forced to `false` when the key is empty |
+| `LANGSMITH_PROJECT` | `dealflow-prod` (prod) / `dealflow-dev` (local + Codespaces) | |
 
-- **Local:** add the variables to `ai_service/.env`, then run `make up`.
-- **Codespaces:** add them as Codespaces secrets (see [codespaces.md §3](../codespaces.md#3-secrets-all-optional)), then rebuild the codespace.
-- **Prod:** DevOps adds them to the prod secret env. Only DevOps deploys.
+- **Local:** in `ai_service/.env`, set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY=…` and `LANGSMITH_PROJECT=dealflow-dev`, then run `make up`.
+- **Codespaces:** add `LANGSMITH_API_KEY` as a Codespaces repo secret (Settings → Secrets and variables → Codespaces), then rebuild the codespace. Tracing turns on automatically only when the secret exists. Project: `dealflow-dev`.
+- **Prod:** `deploy/env.production.example` lists `LANGSMITH_API_KEY` under `[secrets]`, and `LANGSMITH_TRACING=true` and `LANGSMITH_PROJECT=dealflow-prod` under `[variables]`. `deploy.yml` writes them to `ai.env`. Only DevOps deploys.
+- No image change: `langsmith` is already installed as a dependency of `langgraph`.
 
 ## 2. What gets traced
 - **LangGraph nodes** (traced automatically): seller `understand → clarify → kb_lookup → plan_queries → web_research → extract_prices → combine → propose`, and the buyer supervisor's agents (moderation, intake, listing_search, pricing, research, deal_ranker, ad_writer).
