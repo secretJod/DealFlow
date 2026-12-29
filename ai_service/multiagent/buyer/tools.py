@@ -10,6 +10,8 @@ import requests
 
 from seller import market
 
+from tracing import traceable  # noqa: E402  (#234, no-op without a LangSmith key)
+
 log = logging.getLogger("buyer.tools")
 SEARCH_TIMEOUT = float(os.getenv("BUYER_SEARCH_TIMEOUT_SECONDS", "3"))
 MIN_BUYABLE = 3
@@ -26,6 +28,7 @@ def query_text(slots: dict) -> str:
     return q or (slots.get("category") or "")
 
 
+@traceable("buyer.listing_search")
 def listing_search(slots: dict, user_id=None, http=requests.get) -> list[dict]:
     """Published listings matching the slots ([] on error). The buyer's own listings are excluded."""
     params = {"q": query_text(slots), "category": slots.get("category"), "budget_min": slots.get("budget_min"),
@@ -43,6 +46,7 @@ def listing_search(slots: dict, user_id=None, http=requests.get) -> list[dict]:
         return []
 
 
+@traceable("buyer.kb_rows")
 def kb_rows(slots: dict, kb=market.lookup) -> list[dict]:
     if not (slots.get("brand") and slots.get("model")):
         return []
@@ -94,6 +98,7 @@ def web_key(slots: dict) -> str:
     return "|".join(str(u.get(k) or "").lower() for k in ("category", "brand", "model", "storage", "city"))
 
 
+@traceable("buyer.web_refs")
 def web_refs(slots: dict, *, fetch=None, extract=None, store=market.write_back, llm_json=None) -> tuple[list[dict], dict]:
     """ADR 0006 §3 (#210): at most ONE Tavily search for a market reference when the KB has nothing.
 

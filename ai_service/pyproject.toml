@@ -13,6 +13,7 @@ dependencies = [
     # LangGraph + Postgres checkpointer: client decision (ADR 0003)
     "langgraph>=1.0",
     "langgraph-checkpoint-postgres>=3.0",
+    "langsmith>=0.18,<1",
     "psycopg-pool>=3.2",
     "psycopg[binary]>=3.2",
     "python-dotenv>=1.2.1",

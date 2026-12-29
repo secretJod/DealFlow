@@ -98,7 +98,8 @@ def seller_step():
     event = {k: v for k, v in event.items() if k not in ("phone", "whatsapp") or isinstance(v, bool)}
     start = time.monotonic()
     try:
-        out = get_supervisor().step("sell", draft_id, event, _flags_from_django(body.get("state")))
+        out = get_supervisor().step("sell", draft_id, event, _flags_from_django(body.get("state")),
+                                    user_id=body.get("user_id") if isinstance(body.get("user_id"), int) else None)
     except Exception:
         log.exception("seller_step failed rid=%s draft=%s", rid, draft_id)
         return _error("seller_unavailable", "The selling assistant is temporarily unavailable.", 503, rid)

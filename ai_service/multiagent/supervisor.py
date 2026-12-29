@@ -9,6 +9,8 @@ from __future__ import annotations
 import time
 from typing import Callable
 
+import tracing
+
 from . import moderation, providers
 from .state import merge_usage
 
@@ -35,6 +37,9 @@ def per_agent(timings: dict | None) -> dict:
     return out
 
 
+AGENT_NAME = {"sell": "seller", "buy": "buyer"}
+
+
 class Supervisor:
     """``agents`` maps mode -> callable(key, event, flags) returning the step response dict."""
 
@@ -47,9 +52,25 @@ class Supervisor:
             raise ValueError(f"unknown modes {unknown}")
         self.agents = agents
 
-    def step(self, mode: str, key, event: dict, flags: dict | None = None) -> dict:
+    def step(self, mode: str, key, event: dict, flags: dict | None = None, user_id=None) -> dict:
         if mode not in self.agents:
             raise ValueError(f"mode {mode!r} is not enabled")
+        if not tracing.enabled():
+            return self._step(mode, key, event, flags)
+        with tracing.run(AGENT_NAME.get(mode, mode), item_type=self._item_type(mode, key),
+                         user_id=user_id if user_id is not None else (flags or {}).get("user_id"), thread=key):
+            return self._step(mode, key, event, flags)
+
+    def _item_type(self, mode, key):
+        """Tag only (#234): the item type known so far, read from the checkpoint."""
+        try:
+            snap = self.current[mode](key) if mode in self.current else {}
+        except Exception:
+            return None
+        u = (snap or {}).get("understood") or (snap or {}).get("slots") or {}
+        return u.get("item_type") or u.get("category")
+
+    def _step(self, mode: str, key, event: dict, flags: dict | None = None) -> dict:
         event = dict(event)
         mod_ms = 0
         for k in TEXT_KEYS:

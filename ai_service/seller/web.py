@@ -24,6 +24,8 @@ import requests
 
 from .research import DjangoBudget, SearchBudget
 
+from tracing import traceable  # noqa: E402  (#234, no-op without a LangSmith key)
+
 SEARCH_URL = "https://api.tavily.com/search"
 EXTRACT_URL = "https://api.tavily.com/extract"
 DEPTH = "advanced"
@@ -131,6 +133,7 @@ def _default_client():
     return _client_singleton
 
 
+@traceable("tavily.fetch_pages")
 def fetch_pages(queries: list[str], include_domains: list[str] | None = None, *, client=None,
                 budget: SearchBudget | None = None, cache: TTLCache | None = None,
                 depth: str = DEPTH, timeout: float = TIMEOUT,

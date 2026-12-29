@@ -16,6 +16,8 @@ from typing import Callable
 from .. import research as R
 from .understand import title_of
 
+from tracing import traceable  # noqa: E402  (#234, no-op without a LangSmith key)
+
 NEW_WORDS = re.compile(r"ex[- ]?showroom|on[- ]?road|\bmrp\b|launch(?:ed)? (?:at|price)|new price|price of new|"
                        r"starts? (?:at|from)|starting (?:at|from|price)|brand new", re.I)
 USED_WORDS = re.compile(r"used|second[- ]?hand|resale|pre[- ]?owned|refurb|selling|olx|km|owner|old", re.I)
@@ -127,6 +129,7 @@ def remove_outliers(points: list[dict]) -> list[dict]:
     return [p for p in points if lo <= p["price"] <= hi]
 
 
+@traceable("seller.extract_prices")
 def extract_prices(pages: list[dict], u: dict, llm_json: Callable | None = None,
                    max_workers: int = 6) -> tuple[list[dict], list[dict], dict]:
     """Return (used prices without outliers, new prices, usage)."""

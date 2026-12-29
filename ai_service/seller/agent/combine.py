@@ -15,6 +15,8 @@ from .. import research as R
 from .extract import NEW_WORDS, remove_outliers
 from .understand import summary, title_of
 
+from tracing import traceable  # noqa: E402  (#234, no-op without a LangSmith key)
+
 # Condition multipliers (ADR §8.3.6); comparables with no stated condition are assumed "good".
 COND = {"new": 1.08, "like_new": 1.0, "good": 0.92, "fair": 0.82, "poor": 0.6}
 # Yearly depreciation by category (used for age differences and the new-price reference).
@@ -130,6 +132,7 @@ def _r(x: float) -> int:
     return int(round(x / step) * step)
 
 
+@traceable("seller.combine")
 def combine(used: list[dict], new: list[dict], listings: list[dict], u: dict,
             web_missing: list[str] | None = None) -> dict:
     used, new = split_new(used, new)
