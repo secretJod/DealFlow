@@ -291,9 +291,14 @@ function SellerAgentFlow({ mode, onExit }) {
             <span className="h-2 w-2 animate-pulse rounded-full bg-brand-500" /> {busyLabel(node, step)}
           </div>
         )}
-        {!busy && !published && understood && !["preview", "published"].includes(ui.type) && (
+        {!busy && !published && understood && !["preview", "published", "details_summary"].includes(ui.type) && (
           <Understood key={JSON.stringify(understood)} details={understood}
             onSave={(fields) => send({ type: "edit_understood", fields }, { echo: "✏️ Corrected the details" })} />
+        )}
+        {!busy && !published && ui.type === "details_summary" && (
+          <DetailsSummary key={JSON.stringify(ui.details)} ui={ui}
+            onConfirm={() => send({ type: "confirm_details" }, { echo: "Details are correct" })}
+            onSave={(fields) => send({ type: "edit_understood", fields }, { echo: "Updated the details" })} />
         )}
         {!busy && !published && isProposal && <Proposal ui={ui} onChoice={onChoice} />}
         {!busy && !published && ui.type === "preview" && step?.card && (
@@ -316,7 +321,7 @@ function SellerAgentFlow({ mode, onExit }) {
               {error.retry && <Button size="sm" variant="secondary" onClick={error.retry}>Try again</Button>}
             </p>
           )}
-          {!busy && <StepInput ui={freeText ? { ...ui, type: "free_text" } : ui} node={node} input={input} setInput={setInput} onChoice={onChoice} onAnswer={answer} onSkip={() => send({ type: "skip" }, { echo: "I don't know" })} onPhoto={onPhoto} onContact={onContact} field={step?.state?.pending_field} />}
+          {!busy && <StepInput ui={freeText ? { ...ui, type: "free_text" } : ui} node={node} input={input} setInput={setInput} onChoice={onChoice} onAnswer={answer} onPhoto={onPhoto} onContact={onContact} field={step?.state?.pending_field} />}
         </div>
       )}
     </div>
@@ -336,7 +341,7 @@ const pickInto = (text, group, pick) => {
   return [...parts, pick].join(", ");
 };
 
-function StepInput({ ui, node, input, setInput, onChoice, onAnswer, onSkip, onPhoto, onContact, field }) {
+function StepInput({ ui, node, input, setInput, onChoice, onAnswer, onPhoto, onContact, field }) {
   if (ui.type === "choices") {
     const left = ui.attempts_left;
     return (
@@ -391,10 +396,12 @@ function StepInput({ ui, node, input, setInput, onChoice, onAnswer, onSkip, onPh
             ))}
           </div>
         ))}
+        {ui.help && <HelpIdentify help={ui.help} onAnswer={onAnswer} onPhoto={onPhoto} />}
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); onAnswer(input); }}>
           <input autoFocus value={input} onChange={(e) => setInput(e.target.value)} aria-label="Your answer" placeholder={fields.length > 1 ? "e.g. Shine, about 15,000 km" : "Type your answer…"}
             className="h-10 flex-1 rounded-lg border border-border bg-surface px-3 text-sm" />
-          <Button type="button" variant="ghost" size="sm" onClick={onSkip}>Don&apos;t know</Button>
+          {/* ADR 0003 §10.5: required details are never skipped; "I don't know" asks the agent to help identify. */}
+          {!ui.help && <Button type="button" variant="ghost" size="sm" onClick={() => onAnswer("I don't know", "Help me find it")}>Help me find it</Button>}
           <Button type="submit" size="sm" disabled={!input.trim()}>Send</Button>
         </form>
       </div>
@@ -421,6 +428,86 @@ function StepInput({ ui, node, input, setInput, onChoice, onAnswer, onSkip, onPh
     );
   }
   return null;
+}
+
+/** "Help me find it" (ADR 0003 §10.5): popular-model chips, where-to-look tips, or a photo. */
+function HelpIdentify({ help, onAnswer, onPhoto }) {
+  return (
+    <div className="space-y-2 rounded-lg border border-border bg-surface-2 p-3 text-sm" data-help>
+      {help.chips?.length > 0 && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Popular models">
+          {help.chips.map((c) => <Button key={c} size="sm" variant="secondary" onClick={() => onAnswer(String(c))}>{c}</Button>)}
+        </div>
+      )}
+      {help.tips?.length > 0 && <ul className="list-disc pl-5 text-muted">{help.tips.map((t) => <li key={t}>{t}</li>)}</ul>}
+      {help.photo && (
+        <label className="flex cursor-pointer items-center gap-2 text-brand-600 hover:underline">
+          <Icon name="image" size={16} /> Upload a photo and I&apos;ll try to identify it
+          <input type="file" accept="image/*" className="sr-only" aria-label="Upload photo to identify" onChange={(e) => onPhoto(e.target.files?.[0])} />
+        </label>
+      )}
+    </div>
+  );
+}
+
+const showValue = (v) => (Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "Yes" : "No") : v == null ? "" : String(v));
+/** Collected details before any research: the seller confirms or edits (ADR 0003 §10.5). Labels come from the server. */
+function DetailsSummary({ ui, onConfirm, onSave }) {
+  const details = ui.details || {};
+  const labels = ui.labels || {};
+  const missing = new Set(ui.missing || []);
+  const keys = [...new Set([...(ui.required || []), ...(ui.nice_to_have || []), ...Object.keys(details)])].filter((k) => k !== "item_type");
+  const label = (k) => labels[k] || k.replace(/_/g, " ");
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(() => Object.fromEntries(keys.map((k) => [k, showValue(details[k])])));
+  const save = () => {
+    const fields = {};
+    keys.forEach((k) => {
+      const v = draft[k].trim();
+      if (v !== showValue(details[k])) fields[k] = v === "" ? null : /^\d+$/.test(v) && /km|year|age|owners/.test(k) ? Number(v) : v;
+    });
+    setEditing(false);
+    if (Object.keys(fields).length) onSave(fields);
+  };
+  return (
+    <div className="rounded-2xl border border-brand-200 bg-surface p-4 shadow-card dark:border-brand-800" aria-label="Your item details" data-details-summary>
+      <div className="mb-2 flex items-center justify-between">
+        <h3 className="font-semibold">Check your details{ui.item_type ? ` (${label(ui.item_type)})` : ""}</h3>
+        {!editing && <Button size="sm" variant="ghost" onClick={() => setEditing(true)}><Icon name="edit" size={14} /> Edit</Button>}
+      </div>
+      <p className="mb-3 text-xs text-muted">I'll research the price using exactly these details.</p>
+      {editing ? (
+        <div className="grid gap-2 sm:grid-cols-2">
+          {keys.map((k) => (
+            <label key={k} className="text-xs text-muted">{label(k)}{ui.required?.includes(k) && " *"}
+              <input value={draft[k]} onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.value }))} aria-label={label(k)}
+                className="mt-1 h-9 w-full rounded-lg border border-border bg-surface px-2 text-sm text-fg" />
+            </label>
+          ))}
+          <div className="flex gap-2 sm:col-span-2">
+            <Button size="sm" onClick={save}>Save</Button>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+            {keys.filter((k) => showValue(details[k]) || missing.has(k)).map((k) => (
+              <div key={k} className="contents" data-detail={k}>
+                <dt className="text-muted">{label(k)}</dt>
+                <dd className={missing.has(k) ? "text-danger" : ""}>{showValue(details[k]) || "Still needed"}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="mt-3 flex gap-2">
+            <Button size="sm" onClick={onConfirm} disabled={missing.size > 0}>Yes, find the price</Button>
+            <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>Change something</Button>
+          </div>
+          {missing.size > 0 && <p className="mt-2 text-xs text-danger">Fill the missing details first.</p>}
+        </>
+      )}
+    </div>
+  );
 }
 
 function ContactForm({ onSave }) {
