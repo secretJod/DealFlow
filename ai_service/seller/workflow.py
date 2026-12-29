@@ -550,7 +550,7 @@ def make_clarify_node(agent: Agent):
             req = AC.required_missing(u)
             if any(g in req for g in gone):
                 gone = [g for g in gone if g not in req]
-                return {"clarify_asked": asked, "clarify_turns": turns, "notice": AC.IDENTIFY_HELP, "corrected": False,
+                return {"clarify_asked": asked, "clarify_turns": turns, "notice": AC.help_for([g for g in ask if g in req]), "corrected": False,
                         "unknown_slots": list(dict.fromkeys(unknown + gone))}
             return {"clarify_asked": asked, "clarify_turns": turns, "notice": "", "corrected": False,
                     "unknown_slots": list(dict.fromkeys(unknown + gone))}
@@ -563,15 +563,18 @@ def make_clarify_node(agent: Agent):
         new, _ = AU.understand(text, u, agent.llm_json, correction=True)
         if "km" in ask and not new.get("km") and _bare_km(text):
             new["km"] = _bare_km(text)
+        for f in ask:                         # bare / chip answers for the per-type required slots
+            if f != "model" and not AC.slot_filled(new, f):
+                new.update({k: v for k, v in AC.parse_slot(f, text).items() if new.get(k) in (None, "", [])})
         if "model" in ask and not new.get("model") and not AC.DONT_KNOW_RE.search(text) \
                 and not AC.STOP_RE.search(text):
             # a short bare answer ("Shine") is the model; longer text without one stays unknown
             words = [w for w in text.split() if not any(c.isdigit() for c in w)]
-            if 0 < len(words) <= 3:
+            if 0 < len(words) <= 3 and not (new.get("brand") and " ".join(words).lower() == str(new["brand"]).lower()):
                 new["model"] = " ".join(words).title()[:40]
         dk = AC.dont_know_fields(text, ask, new)
         req = AC.required_missing(new)
-        help_notice = AC.IDENTIFY_HELP if any(f in req for f in dk) else ""
+        help_notice = AC.help_for([f for f in dk if f in req]) if any(f in req for f in dk) else ""
         unknown += [f for f in dk if f not in req]
         corrected = any(u.get(k) not in (None, "", []) and new.get(k) != u.get(k)
                         for k in ("model", "year", "age_months", "km", "condition", "city", "storage"))

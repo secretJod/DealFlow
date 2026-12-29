@@ -11,7 +11,8 @@ from typing import Callable
 
 KEYS = ("category", "brand", "model", "variant", "year", "age_months", "km", "usage", "condition", "defects",
         "city", "accessories", "storage", "has_bill", "warranty_months", "reason_for_selling", "expected_price",
-        "confidence")
+        "confidence", "vehicle_type", "fuel", "transmission", "working", "material", "item", "size", "owners",
+        "insurance")
 CONDITIONS = ("new", "like_new", "good", "fair", "poor")
 CATEGORIES = ("Vehicles", "Mobiles", "Electronics", "Furniture", "Fashion", "Home", "Books", "Sports", "Other")
 
@@ -55,6 +56,27 @@ CATEGORY_WORDS = {
     "Electronics": ["laptop", "lappy", "laptp", "notebook", "macbook", "tv", "television", "camera", "tablet", "ipad"],
     "Furniture": ["sofa", "sofaa", "couch", "bed", "table", "chair", "almirah", "wardrobe", "dining", "mattress"],
 }
+# Vehicles sub-type from the seller's own words (P0 2026-12-29: "bike" was searched as "Vehicles" -> car pages)
+VEHICLE_TYPE_WORDS = {
+    "scooter": ["scooty", "scooter", "activa", "jupiter", "ntorq", "dio", "access", "fascino", "chetak", "burgman"],
+    "bike": ["bike", "bik", "motorcycle", "motorbike", "splendor", "bullet", "pulsar", "shine", "unicorn", "apache",
+             "classic 350", "fz", "r15", "platina", "hf deluxe", "hunter 350"],
+    "car": ["car", "hatchback", "sedan", "suv", "swift", "baleno", "alto", "creta", "i20", "dzire", "city", "amaze",
+            "brezza", "wagon r", "verna", "venue"],
+}
+CAR_BRANDS = {"maruti", "hyundai", "tata", "mahindra", "toyota", "kia", "mg", "skoda", "volkswagen"}
+BIKE_BRANDS = {"hero", "bajaj", "royal enfield", "yamaha", "ktm"}
+
+
+def vehicle_type_of(text: str, brand: str | None = None) -> str | None:
+    t = (text or "").lower()
+    for vt, words in VEHICLE_TYPE_WORDS.items():
+        if any(re.search(rf"\b{re.escape(w)}s?\b", t) for w in words):
+            return vt
+    b = (brand or "").lower()
+    return "car" if b in CAR_BRANDS else "bike" if b in BIKE_BRANDS else None
+
+
 CITIES = ["Mumbai", "Delhi", "New Delhi", "Bangalore", "Bengaluru", "Hyderabad", "Chennai", "Kolkata", "Pune",
           "Ahmedabad", "Jaipur", "Lucknow", "Surat", "Indore", "Bhopal", "Nagpur", "Noida", "Gurgaon", "Gurugram",
           "Thane", "Navi Mumbai", "Chandigarh", "Kochi", "Patna", "Vadodara", "Coimbatore", "Goa", "Ghaziabad"]
@@ -128,6 +150,29 @@ def rules(text: str) -> dict:
             break
     if "category" not in out and brand:
         out["category"] = BRANDS[brand][0]
+    if out.get("category") == "Vehicles":
+        vt = vehicle_type_of(t, brand)
+        if vt:
+            out["vehicle_type"] = vt
+        for name, pat in (("electric", r"\belectric\b|\bev\b"), ("cng", r"\bcng\b"), ("diesel", r"diesel"),
+                          ("petrol", r"petrol")):
+            if re.search(pat, t):
+                out["fuel"] = name
+                break
+        if re.search(r"\bautomatic\b|\bamt\b|\bcvt\b", t):
+            out["transmission"] = "automatic"
+        elif re.search(r"\bmanual\b", t):
+            out["transmission"] = "manual"
+        m = re.search(r"\b(1st|first|single|2nd|second|3rd|third)\s+owner", t)
+        if m:
+            out["owners"] = {"1st": 1, "first": 1, "single": 1, "2nd": 2, "second": 2}.get(m.group(1), 3)
+    m = re.search(r"wood(?:en)?|sheesham|teak|metal|steel|plastic|glass|leather|fabric|cane", t)
+    if m and out.get("category") in ("Furniture", None):
+        out["material"] = m.group(0)
+    if re.search(r"not working|kharab|dead", t):
+        out["working"] = "not working"
+    elif re.search(r"working fine|fully working|all working|perfectly working|chalu", t):
+        out["working"] = "yes"
     m = re.search(r"(\d)\s*(?:-\s*)?seater", t)
     if m:
         out["variant"] = f"{m.group(1)} seater"
@@ -292,7 +337,7 @@ def understand(text: str, prior: dict | None = None, llm_json: Callable | None =
             usage = {"llm": f"fallback:{type(exc).__name__}"}
     # rules are literal: they win for the price-critical numbers and the brand/category they saw
     combined = {**llm_part, **{k: v for k, v in ruled.items()
-                               if k in ("age_months", "km", "year", "storage", "city") or k not in llm_part}}
+                               if k in ("age_months", "km", "year", "storage", "city", "vehicle_type") or k not in llm_part}}
     if llm_part.get("model") and ruled.get("model") and ruled["model"].lower() not in llm_part["model"].lower():
         combined["model"] = ruled["model"]
     if correction and combined:

@@ -44,9 +44,24 @@ def mentions_model(page: dict, u: dict) -> bool:
     return all(t in hay or t.replace(" ", "-") in hay for t in toks)
 
 
+CAR_SITE_RE = re.compile(r"cardekho|carwale|cars24|spinny|\bused[- ]cars?\b|/cars?[_/-]", re.I)
+BIKE_SITE_RE = re.compile(r"bikedekho|bikewale|\bused[- ](?:bikes?|scooters?)\b|/(?:bikes?|motorcycles?|scooters?)[_/-]",
+                          re.I)
+
+
+def subtype_mismatch(page: dict, u: dict) -> bool:
+    vt = u.get("vehicle_type") if u.get("category") == "Vehicles" else None
+    hay = f"{page.get('url', '')} {page.get('title', '')}"
+    if vt in ("bike", "scooter"):
+        return bool(CAR_SITE_RE.search(hay))
+    if vt == "car":
+        return bool(BIKE_SITE_RE.search(hay))
+    return False
+
+
 def comparable_pages(pages: list[dict], u: dict) -> list[dict]:
-    """Drop index/home pages and pages that never mention the model (P0 2026-12-29)."""
-    return [p for p in pages if not is_index_page(p) and mentions_model(p, u)]
+    """Drop index/home pages, other vehicle sub-types, and pages that never mention the model (P0 2026-12-29)."""
+    return [p for p in pages if not is_index_page(p) and not subtype_mismatch(p, u) and mentions_model(p, u)]
 
 
 def amounts_in(text: str) -> set[int]:
