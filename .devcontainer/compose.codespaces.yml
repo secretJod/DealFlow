@@ -7,6 +7,10 @@ services:
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       TAVILY_API_KEY: ${TAVILY_API_KEY:-}
       SEARCH_PROVIDER: ${SEARCH_PROVIDER:-tavily}
+      # LangSmith (#234): tracing turns on only when the Codespaces secret is set
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+      LANGSMITH_TRACING: ${LANGSMITH_API_KEY:+true}
+      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-dealflow-dev}
   backend:
     environment:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}

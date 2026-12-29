@@ -132,6 +132,9 @@ services:
       # Postgres (created at boot, idempotent). Pool of 4; db allows 30 connections.
       SELLER_CHECKPOINT_DB_URL: "postgres://dealflow:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/dealflow_db"
       SELLER_CHECKPOINT_POOL: "4"
+      # LangSmith (#234): key comes from ai.env (secret). Tracing defaults off if the key is absent.
+      LANGSMITH_TRACING: "${LANGSMITH_TRACING:-false}"
+      LANGSMITH_PROJECT: "${LANGSMITH_PROJECT:-dealflow-prod}"
     ports: !reset []
     volumes: !reset []               # models are baked into the image
     healthcheck:

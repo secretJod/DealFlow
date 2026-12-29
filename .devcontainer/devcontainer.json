@@ -20,6 +20,7 @@
     "GROQ_API_KEY": { "description": "Groq key for the AI chat" },
     "TAVILY_API_KEY": { "description": "Tavily key for web research (uses paid credits)" },
     "GOOGLE_CLIENT_ID": { "description": "Google OAuth web client ID (same ID used for the frontend)" },
+    "LANGSMITH_API_KEY": { "description": "LangSmith key: traces AI agent runs to project dealflow-dev (#234)" },
     "DEALFLOW_TEST_PASSWORD": { "description": "Password for the 'qa' admin test user (else one is generated)" }
   },
   "postCreateCommand": "bash .devcontainer/post-create.sh",
