@@ -15,7 +15,7 @@ Tracing is **off unless a key is set**. With no key, the code doesn't trace at a
 
 - **Local:** in `ai_service/.env`, set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY=…` and `LANGSMITH_PROJECT=dealflow-dev`, then run `make up`.
 - **Codespaces:** add `LANGSMITH_API_KEY` as a Codespaces repo secret (Settings → Secrets and variables → Codespaces), then rebuild the codespace. Tracing turns on automatically only when the secret exists. Project: `dealflow-dev`.
-- **Prod:** `deploy/env.production.example` lists `LANGSMITH_API_KEY` under `[secrets]`, and `LANGSMITH_TRACING=true` and `LANGSMITH_PROJECT=dealflow-prod` under `[variables]`. `deploy.yml` writes them to `ai.env`. Only DevOps deploys.
+- **Prod:** `deploy/env.production.example` lists `LANGSMITH_API_KEY` under `[secrets]`, and `LANGSMITH_TRACING=true` and `LANGSMITH_PROJECT=dealflow-prod` under `[variables]`. `deploy.yml` writes the key to `ai.env`, and the tracing and project settings to the compose env (root `.env`), which prod compose passes to `ai_service`. Only DevOps deploys.
 - No image change: `langsmith` is already installed as a dependency of `langgraph`.
 
 ## 2. What gets traced
