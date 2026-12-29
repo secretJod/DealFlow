@@ -73,8 +73,9 @@ jobs:
           if grep -qE "NO TESTS RAN|^Ran 0 tests" /tmp/test.log; then
             echo "::error::Django ran 0 tests: check test discovery"; exit 1
           fi
-          if grep -qE "skipped" /tmp/test.log; then
-            grep -E "skipped" /tmp/test.log
+          # opt-in real-model tests (RUN_MODEL_TESTS=1) may skip; any other skip (e.g. pgvector) fails
+          if grep -E "\.\.\. skipped" /tmp/test.log | grep -qv "RUN_MODEL_TESTS"; then
+            grep -E "\.\.\. skipped" /tmp/test.log | grep -v "RUN_MODEL_TESTS"
             echo "::error::Tests were skipped in CI (pgvector tests must run here)"; exit 1
           fi
 
@@ -109,7 +110,7 @@ jobs:
       - name: Prefetch fastembed models
         run: python ../scripts/ci/prefetch_hf_models.py
       - name: Import smoke test (router loads encoder from cache)
-        run: python -c "import router, agents, app; print('intent:', router.get_intent('show me bikes'))"
+        run: python -c "import router, agents, app; import os; print('intent:', router.get_intent('show me bikes'), flush=True); os._exit(0)"  # _exit: skip onnxruntime thread teardown (abort 134 at exit, flaky)
       - name: AI unit tests (pytest)
         run: |
           pip install pytest

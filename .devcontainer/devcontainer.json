@@ -1,0 +1,30 @@
+{
+  // GitHub Codespaces: "Code > Codespaces > Create codespace on <branch>" starts the whole app.
+  // The dev container is a thin Docker-in-Docker shell. The app runs from the root docker-compose.yml
+  // plus .devcontainer/compose.codespaces.yml (forwarded URLs, Codespaces secrets).
+  "name": "DealFlow",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "hostRequirements": { "cpus": 4, "memory": "16gb" },
+  "forwardPorts": [5173, 8000, 5001],
+  "portsAttributes": {
+    "5173": { "label": "App (frontend)", "onAutoForward": "openBrowser" },
+    "8000": { "label": "API (Django)", "onAutoForward": "silent" },
+    "5001": { "label": "AI service", "onAutoForward": "silent" }
+  },
+  // Codespaces repository secrets (Settings > Secrets and variables > Codespaces). Optional:
+  // the app starts without them (the AI replies that it's unavailable, Google sign-in is off).
+  "secrets": {
+    "GROQ_API_KEY": { "description": "Groq key for the AI chat" },
+    "TAVILY_API_KEY": { "description": "Tavily key for web research (uses paid credits)" },
+    "GOOGLE_CLIENT_ID": { "description": "Google OAuth web client ID (same ID used for the frontend)" },
+    "DEALFLOW_TEST_PASSWORD": { "description": "Password for the 'qa' admin test user (else one is generated)" }
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "postStartCommand": "bash .devcontainer/post-start.sh",
+  "customizations": {
+    "vscode": { "extensions": ["ms-python.python", "dbaeumer.vscode-eslint", "ms-azuretools.vscode-docker"] }
+  }
+}
