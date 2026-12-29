@@ -98,6 +98,8 @@ def source_of(p: dict) -> dict:
 _USED_HINT = re.compile(r"\bused\b|second[- ]?hand|pre[- ]?owned|resale", re.I)
 # A wide range is not a confident range (P0 2026-12-29: ₹28k-₹94k was shown as "high").
 SPREAD_MEDIUM, SPREAD_LOW = 1.6, 2.0
+MIN_COMPARABLES = 3          # fewer real used prices -> ask for detail, no suggested price
+MAX_GUESS_SPREAD = 1.5       # low confidence + high/low above this -> no single suggested price
 
 
 def is_new_price_page(p: dict) -> bool:
@@ -204,5 +206,15 @@ def combine(used: list[dict], new: list[dict], listings: list[dict], u: dict,
         sources.append(source_of(p))
         if len(sources) == 5:
             break
-    return {"suggested": _r(med), "low": _r(min(q1, med)), "high": _r(max(q3, med)), "n": len(points),
+    low, high = _r(min(q1, med)), _r(max(q3, med))
+    suggested = _r(med)
+    # P0 2026-12-29 (car priced with no model): never guess from too few comparables or a very wide range
+    if n_real < MIN_COMPARABLES:
+        suggested = None
+        missing.append("tell me the exact model, year and km (or variant) so I can find real comparables")
+    elif confidence == "low" and low and high / low > MAX_GUESS_SPREAD:
+        suggested = None
+        missing.append(f"prices found vary too much (₹{low:,}–₹{high:,}) to pick one; "
+                       f"the exact variant and year would narrow it")
+    return {"suggested": suggested, "low": low, "high": high, "n": len(points),
             "confidence": confidence, "reasons": reasons[:5], "sources": sources, "missing": missing}

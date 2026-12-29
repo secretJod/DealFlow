@@ -165,7 +165,8 @@ def test_combine_thin_data_says_exactly_what_is_missing():
     est = AX.combine([], [], [], {**SHINE, "year": 2023})
     assert est["suggested"] is None and "Honda Shine (2023)" in est["missing"][0]
     est = AX.combine([], [{"price": 79800, "kind": "new", "url": "https://x", "title": "new"}], [], SHINE)
-    assert est["suggested"] and any("new price" in r for r in est["reasons"]) and est["confidence"] == "low"
+    # P0 2026-12-29: a new-price reference alone is not enough to suggest a price
+    assert est["suggested"] is None and est["confidence"] == "low" and any("exact model" in m for m in est["missing"])
 
 
 # ----------------------------------------------------------------------------- graph end to end
@@ -295,3 +296,41 @@ def test_usage_dropped_when_it_is_just_the_item_type():
     assert "usage" not in AU.understand("honda bike", None, llm)[0]
     llm = lambda t, p: ({"brand": "Honda", "usage": "daily office commute"}, {})
     assert AU.understand("honda bike daily office", None, llm)[0]["usage"] == "daily office commute"
+
+
+
+# ------------------------------------------------------------------ P0 2026-12-29: car priced with no model
+CODESPACES_PAGES = [
+    {"url": "https://www.olx.in/cars_c84", "title": "289155 Used Cars in India - OLX", "content": "Rs 4,62,500 ..."},
+    {"url": "https://www.cardekho.com/used-cars+in+india", "title": "Used Cars With Search Options | CarDekho",
+     "content": "₹1.36 Lakh ₹7.12 Lakh"},
+    {"url": "https://www.carwale.com/", "title": "CarWale - New Cars, Used Cars", "content": "₹5 Lakh"},
+    {"url": "https://www.cardekho.com/used-maruti-swift-2018-cars-delhi", "title": "Used Maruti Swift 2018 Delhi",
+     "content": "Maruti Swift VXI 2018, 45,000 km, ₹4.6 Lakh"},
+]
+
+
+def test_index_and_home_pages_are_dropped():
+    u = {"category": "Vehicles", "brand": "Maruti", "model": "Swift"}
+    kept = AE.comparable_pages(CODESPACES_PAGES, u)
+    assert [p["url"] for p in kept] == ["https://www.cardekho.com/used-maruti-swift-2018-cars-delhi"]
+
+
+def test_no_model_keeps_no_page():
+    assert AE.comparable_pages(CODESPACES_PAGES, {"category": "Vehicles"}) == []
+
+
+def test_fewer_than_three_comparables_gives_no_suggested_price():
+    u = {"category": "Vehicles", "brand": "Maruti", "model": "Swift", "year": 2018}
+    used = [{"price": 460000, "kind": "used", "url": "https://a.in/1", "title": "Maruti Swift 2018"},
+            {"price": 480000, "kind": "used", "url": "https://b.in/2", "title": "Maruti Swift 2018"}]
+    est = AX.combine(used, [], [], u)
+    assert est["suggested"] is None and any("exact model" in m for m in est["missing"])
+
+
+def test_low_confidence_wide_range_gives_no_suggested_price():
+    u = {"category": "Vehicles", "brand": "Maruti", "model": "Swift", "year": 2018}
+    used = [{"price": p, "kind": "used", "url": f"https://s{i}.in/x", "title": "Maruti Swift"}
+            for i, p in enumerate([136000, 250000, 462500, 600000, 712000])]
+    est = AX.combine(used, [], [], u)
+    assert est["confidence"] == "low" and est["suggested"] is None and any("vary too much" in m for m in est["missing"])

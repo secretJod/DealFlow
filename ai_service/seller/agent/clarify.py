@@ -10,8 +10,15 @@ import re
 
 from .understand import BRANDS, summary
 
-CRITICAL = {"Vehicles": ["model", "km"], "Mobiles": ["model", "storage"], "Electronics": ["model"]}
+CRITICAL = {"Vehicles": ["brand", "model", "km"], "Mobiles": ["model", "storage"], "Electronics": ["model"]}
 DEFAULT_CRITICAL = ["model"]
+# REQUIRED: research never starts without these; "don't know" re-asks with chips + help (P0 2026-12-29)
+REQUIRED = {"Vehicles": ["brand", "model"]}
+VEHICLE_MAKES = ["Maruti", "Hyundai", "Tata", "Mahindra", "Honda", "Toyota", "Kia", "Hero", "Bajaj", "TVS",
+                 "Royal Enfield"]
+IDENTIFY_HELP = ("No problem. The make and model are printed on the RC card (\"Maker's name\" and \"Model\"), "
+                 "on the badge at the back, or in the owner's manual. You can also pick one below or upload a "
+                 "photo of the back.")
 MAX_PER_TURN = 2
 MAX_TURNS = 4
 MAX_ASKS = 2
@@ -63,9 +70,13 @@ def _empty(u, f):
     return u.get(f) in (None, "", [])
 
 
+def required_missing(u: dict) -> list[str]:
+    return [f for f in REQUIRED.get(u.get("category") or "", []) if _empty(u, f)]
+
+
 def open_critical(u: dict, unknown=None) -> list[str]:
     """CRITICAL slots still empty and not marked unknown (the stop rule looks only at these)."""
-    unknown = set(unknown or [])
+    unknown = set(unknown or []) - set(REQUIRED.get(u.get("category") or "", []))
     out = [f for f in critical_fields(u) if f not in unknown and _empty(u, f)]
     if u.get("category") == "Furniture" and (u.get("brand") or u.get("variant")):
         out = [f for f in out if f != "model"]
@@ -76,7 +87,8 @@ def next_slots(u: dict, unknown=None, asked=None) -> list[str]:
     """Up to 2 slots to ask now, by price impact. [] = stop asking."""
     asked = list(asked or [])
     # a slot asked twice without an answer is dropped (no nagging); once is fine to re-ask
-    skip = set(unknown or []) | {f for f in asked if asked.count(f) >= MAX_ASKS}
+    req = required_missing(u)
+    skip = (set(unknown or []) | {f for f in asked if asked.count(f) >= MAX_ASKS}) - set(req)
     crit = [f for f in open_critical(u, unknown) if f not in skip]
     if not crit:
         return []
@@ -90,6 +102,8 @@ def ack(u: dict, corrected: bool = False) -> str:
 
 
 def choices_for(field: str, u: dict) -> list[str]:
+    if field == "brand" and u.get("category") == "Vehicles":
+        return VEHICLE_MAKES[:8]
     if field == "model" and u.get("brand"):
         return list(BRANDS.get(str(u["brand"]).lower(), ("", []))[1])[:6]
     if field == "storage":
@@ -108,7 +122,9 @@ def question(fields: list[str], u: dict) -> tuple[str, dict]:
         opts = choices_for(f, u)
         if opts:
             choices[f] = opts
-        if f == "model":
+        if f == "brand":
+            parts.append("Which make is it" + (f": {', '.join(opts[:5])}…?" if opts else "?"))
+        elif f == "model":
             who = u.get("brand") or "it"
             parts.append(f"Which {who} model is it" + (f": {', '.join(opts[:4])}?" if opts else "?"))
         elif f == "km":

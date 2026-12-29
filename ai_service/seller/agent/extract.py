@@ -20,6 +20,33 @@ NEW_WORDS = re.compile(r"ex[- ]?showroom|on[- ]?road|\bmrp\b|launch(?:ed)? (?:at
                        r"starts? (?:at|from)|starting (?:at|from|price)|brand new", re.I)
 USED_WORDS = re.compile(r"used|second[- ]?hand|resale|pre[- ]?owned|refurb|selling|olx|km|owner|old", re.I)
 PAGE_CHARS = 6000
+# Category / listing-index / home pages ("289155 Used Cars in India - OLX", "Used Cars With Search Options |
+# CarDekho", a site root): they list many different items, so any price on them is not a comparable.
+INDEX_TITLE_RE = re.compile(r"^\s*[\d,]{3,}\+?\s+(?:used|second|pre)|search options|\bfor sale in india\b|"
+                            r"^\s*used (?:cars|bikes|mobiles|phones)\b(?! for)|buy (?:&|and) sell used|"
+                            r"\bnew & used\b|\bhome\s*(?:page)?\s*[|-]", re.I)
+
+
+def is_index_page(page: dict) -> bool:
+    from urllib.parse import urlparse
+    path = urlparse(page.get("url") or "").path.strip("/")
+    if not path:
+        return True
+    return bool(INDEX_TITLE_RE.search(page.get("title") or ""))
+
+
+def mentions_model(page: dict, u: dict) -> bool:
+    model = str(u.get("model") or "").strip().lower()
+    if not model:
+        return False
+    hay = f"{page.get('title', '')} {page.get('url', '')} {(page.get('content') or '')[:PAGE_CHARS]}".lower()
+    toks = [t for t in re.split(r"[\s\-_/]+", model) if t]
+    return all(t in hay or t.replace(" ", "-") in hay for t in toks)
+
+
+def comparable_pages(pages: list[dict], u: dict) -> list[dict]:
+    """Drop index/home pages and pages that never mention the model (P0 2026-12-29)."""
+    return [p for p in pages if not is_index_page(p) and mentions_model(p, u)]
 
 
 def amounts_in(text: str) -> set[int]:
@@ -102,6 +129,9 @@ def extract_prices(pages: list[dict], u: dict, llm_json: Callable | None = None,
         return regex_prices(page, u), "fallback"
 
     pages = [p for p in pages if p.get("content")]
+    before = len(pages)
+    pages = comparable_pages(pages, u)
+    usage["dropped_pages"] = before - len(pages)
     with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(pages) or 1))) as pool:
         results = list(pool.map(one, pages))
     usage["llm_pages"] = sum(1 for _, src in results if src == "llm")      # counted after the pool (no races)

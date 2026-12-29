@@ -32,7 +32,7 @@ def test_hinglish_bike_example():
 def test_out_of_order_details_across_messages():
     gr = g()
     r = start(gr, 2, "selling my bike in Pune")
-    assert r["ui"]["fields"][0] == "model"
+    assert r["ui"]["fields"][:2] == ["brand", "model"]          # vehicles: make + model required
     r = step(gr, 2, {"type": "answer", "text": "it's around 3 years old, Honda"})
     assert r["understood"]["age_months"] == 36 and r["understood"]["city"] == "Pune"
     r = step(gr, 2, {"type": "answer", "text": "Unicorn, 30000 km"})
@@ -75,11 +75,30 @@ def test_turn_cap_and_bas():
         r = step(gr, 7, {"type": "answer", "text": "hmm let me think about it ok"})
         if r["state"]["node"] != "clarify":
             break
-    assert r["state"]["node"] == "research" and r["state"]["clarify_turns"] <= AC.MAX_TURNS
+    # P0 2026-12-29: no make/model for a vehicle -> keep asking, never research
+    assert r["state"]["node"] == "clarify" and "model" in r["ui"]["fields"]
     gr2 = g()
-    start(gr2, 8, "selling a Honda bike")
+    start(gr2, 8, "selling a Honda Shine")
     r = step(gr2, 8, {"type": "answer", "text": "bas, that's all"})
     assert r["state"]["node"] == "research"
+    gr3 = g()
+    start(gr3, 9, "selling a Honda bike")
+    r = step(gr3, 9, {"type": "answer", "text": "bas, that's all"})
+    assert r["state"]["node"] == "clarify" and r["ui"]["fields"][0] == "model"
+
+
+def test_car_dont_know_model_reasks_with_chips_and_help():
+    """Exact Codespaces case: a car, seller says "I dont know" -> re-ask, never research."""
+    gr = g()
+    r = start(gr, 10, "selling my car in Delhi")
+    assert r["ui"]["fields"][:2] == ["brand", "model"] and "Maruti" in r["ui"]["choices"]["brand"]
+    for _ in range(4):
+        r = step(gr, 10, {"type": "answer", "text": "I dont know"})
+        assert r["state"]["node"] == "clarify" and "RC card" in r["reply"]
+    r = step(gr, 10, {"type": "skip"})
+    assert r["state"]["node"] == "clarify" and "brand" in r["ui"]["fields"]
+    r = step(gr, 10, {"type": "answer", "text": "Maruti Swift"})
+    assert r["understood"]["model"] == "Swift"
 
 
 def test_next_slots_priority_and_new_slot_rules():

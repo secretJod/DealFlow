@@ -519,6 +519,8 @@ def _broker_reply(agent: Agent, u: dict, ask: list[str], corrected: bool) -> tup
 
 
 def needs_clarify(state) -> bool:
+    if AC.required_missing(state.get("understood") or {}):
+        return True     # make/model for vehicles: never research without them (P0 2026-12-29)
     if state.get("clarify_done") or state.get("clarify_turns", 0) >= AC.MAX_TURNS:
         return False
     return bool(AC.next_slots(state.get("understood") or {}, state.get("unknown_slots"), state.get("clarify_asked")))
@@ -545,6 +547,11 @@ def make_clarify_node(agent: Agent):
         if ev.get("type") == "skip":   # "don't know": that field, or every field asked this turn
             f = ev.get("field")
             gone = [f] if isinstance(f, str) and f in ask else ask
+            req = AC.required_missing(u)
+            if any(g in req for g in gone):
+                gone = [g for g in gone if g not in req]
+                return {"clarify_asked": asked, "clarify_turns": turns, "notice": AC.IDENTIFY_HELP, "corrected": False,
+                        "unknown_slots": list(dict.fromkeys(unknown + gone))}
             return {"clarify_asked": asked, "clarify_turns": turns, "notice": "", "corrected": False,
                     "unknown_slots": list(dict.fromkeys(unknown + gone))}
         text = T._clean(ev.get("text"))
@@ -562,10 +569,13 @@ def make_clarify_node(agent: Agent):
             words = [w for w in text.split() if not any(c.isdigit() for c in w)]
             if 0 < len(words) <= 3:
                 new["model"] = " ".join(words).title()[:40]
-        unknown += AC.dont_know_fields(text, ask, new)
+        dk = AC.dont_know_fields(text, ask, new)
+        req = AC.required_missing(new)
+        help_notice = AC.IDENTIFY_HELP if any(f in req for f in dk) else ""
+        unknown += [f for f in dk if f not in req]
         corrected = any(u.get(k) not in (None, "", []) and new.get(k) != u.get(k)
                         for k in ("model", "year", "age_months", "km", "condition", "city", "storage"))
-        return {**_apply_understood(state, new), "clarify_asked": asked, "clarify_turns": turns, "notice": "",
+        return {**_apply_understood(state, new), "clarify_asked": asked, "clarify_turns": turns, "notice": help_notice,
                 "unknown_slots": list(dict.fromkeys(unknown)), "corrected": corrected,
                 "clarify_done": AC.is_stop(text, any(new.get(k) not in (None, "", []) and new.get(k) != u.get(k)
                                                      for k in new)),
