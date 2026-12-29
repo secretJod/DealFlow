@@ -69,6 +69,9 @@ jobs:
           SEARCH_PROVIDER: ${{ vars.SEARCH_PROVIDER }}
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+          LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
+          LANGSMITH_TRACING: ${{ vars.LANGSMITH_TRACING }}
+          LANGSMITH_PROJECT: ${{ vars.LANGSMITH_PROJECT }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
@@ -90,6 +93,9 @@ jobs:
             echo "ALLOWED_HOSTS=${ALLOWED_HOSTS}"
             echo "PUBLIC_ORIGIN=${PUBLIC_ORIGIN}"
             echo "VITE_GOOGLE_CLIENT_ID=${VITE_GOOGLE_CLIENT_ID}"
+            # LangSmith (#234): tracing only when the key exists, whatever LANGSMITH_TRACING says
+            if [ -n "$LANGSMITH_API_KEY" ]; then echo "LANGSMITH_TRACING=${LANGSMITH_TRACING:-true}"; else echo "LANGSMITH_TRACING=false"; fi
+            echo "LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-dealflow-prod}"
             echo "GIT_COMMIT=${GIT_COMMIT}"
           } > "$shared/root.env.new"
           # backend.env -> deploy/backend.env (Django)
@@ -111,6 +117,7 @@ jobs:
             echo "SEARCH_PROVIDER=${SEARCH_PROVIDER:-tavily}"
             echo "TAVILY_SEARCH_DEPTH=basic"
             echo "INTERNAL_API_TOKEN=${INTERNAL_API_TOKEN}"
+            echo "LANGSMITH_API_KEY=${LANGSMITH_API_KEY}"
             echo "GIT_COMMIT=${GIT_COMMIT}"
           } > "$shared/ai.env.new"
           for f in root backend ai; do mv "$shared/$f.env.new" "$shared/$f.env"; done
