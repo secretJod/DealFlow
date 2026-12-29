@@ -55,7 +55,7 @@ def test_dont_know_on_required_slot_gives_help_never_skips():
     start(gr, 4, "Honda Shine 2 saal purani Mumbai good condition")
     r = step(gr, 4, {"type": "answer", "text": "km pata nahi"})
     assert "km" not in r["state"].get("unknown_slots", []) and r["state"]["node"] == "clarify"
-    assert r["ui"]["help"]["photo"] is True and "km" in r["ui"]["help"]["fields"] and "odometer" in r["reply"]
+    assert r["ui"]["help"]["photo"] is True and "km" in r["ui"]["help"]["fields"] and any("odometer" in t for t in r["ui"]["help"]["tips"])
 
 
 def test_skip_event_single_field_and_all_fields():
@@ -96,7 +96,7 @@ def test_car_dont_know_model_reasks_with_chips_and_help():
     assert r["ui"]["fields"][:2] == ["brand", "model"] and "Maruti" in r["ui"]["choices"]["brand"]
     for _ in range(4):
         r = step(gr, 10, {"type": "answer", "text": "I dont know"})
-        assert r["state"]["node"] == "clarify" and "RC card" in r["reply"]
+        assert r["state"]["node"] == "clarify" and any("RC" in t for t in r["ui"]["help"]["tips"])
     r = step(gr, 10, {"type": "skip"})
     assert r["state"]["node"] == "clarify" and "brand" in r["ui"]["fields"]
     r = step(gr, 10, {"type": "answer", "text": "Maruti Swift"})
@@ -216,3 +216,17 @@ def test_furniture_flow_asks_material_age_condition_city():
     assert r["ui"]["fields"] == ["condition", "city"]
     r = step(gr, 23, {"type": "answer", "text": "good, Pune"})
     assert r["state"]["node"] == "confirm_details" and r["ui"]["details"]["material_or_size"] == "wooden"
+
+
+
+def test_age_shows_as_year_and_tips_are_a_short_list():
+    import datetime
+    from seller.agent import slots as S
+    card = S.summary_card(AU.normalize({"category": "Vehicles", "item_type": "bike", "brand": "honda", "age_months": 24}))
+    assert card["details"]["year"] == datetime.date.today().year - 2 and card["details"]["brand"] == "Honda"
+    tips = AC.help_tips(["model"])
+    assert isinstance(tips, list) and tips and not any("photo" in t.lower() for t in tips)
+    gr = g()
+    start(gr, 30, "honda bike 2 saal purani, good condition, Mumbai")
+    r = step(gr, 30, {"type": "answer", "text": "pata nahi"})
+    assert isinstance(r["ui"]["help"]["tips"], list) and r["reply"].count("upload a photo") <= 1

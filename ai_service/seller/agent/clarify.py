@@ -128,10 +128,21 @@ BIKE_MAKES = ["Hero", "Honda", "Bajaj", "TVS", "Royal Enfield", "Yamaha", "Suzuk
 CAR_MAKES = ["Maruti", "Hyundai", "Tata", "Mahindra", "Honda", "Toyota", "Kia"]
 
 
+def help_tips(fields: list[str]) -> list[str]:
+    """ADR §10.5: a list of short where-to-look tips (no repeat of the reply)."""
+    out = []
+    for f in fields:
+        for tip in filter(None, [S.HELP.get(f), HELP.get(f)]):
+            for t in re.split(r"(?<=[.!?])\s+", tip):
+                t = t.strip().rstrip(".")
+                if t and not re.search(r"pick one|upload a photo|options", t, re.I) and t not in out:
+                    out.append(t)
+    return out[:4]
+
+
 def help_for(fields: list[str]) -> str:
-    tips = [S.HELP.get(f) or HELP.get(f) for f in fields if f in S.HELP or f in HELP]
-    return ("No problem. " + " ".join(tips) + " You can also pick from the options or upload a photo.") if tips \
-        else IDENTIFY_HELP
+    """Short reply prefix for help mode; the tips go in ui.help.tips."""
+    return "No problem, let's find it together." if fields else ""
 
 
 def choices_for(field: str, u: dict) -> list[str]:
@@ -174,8 +185,8 @@ def question(fields: list[str], u: dict) -> tuple[str, dict]:
         elif f == "brand":
             parts.append("Which make is it" + (f": {', '.join(opts[:5])}…?" if opts else "?"))
         elif f == "model":
-            who = u.get("brand") or "it"
-            parts.append(f"Which {who} model is it" + (f": {', '.join(opts[:4])}?" if opts else "?"))
+            who = f"{u['brand']} " if u.get("brand") else ""
+            parts.append(f"Which {who}model is it" + (f": {', '.join(opts[:4])}?" if opts else "?"))
         elif f == "km":
             parts.append("Roughly how many km has it done?")
         elif f == "storage":

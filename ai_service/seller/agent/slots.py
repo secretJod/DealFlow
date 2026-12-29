@@ -74,7 +74,10 @@ def summary_card(u: dict) -> dict:
     """ui for the confirm_details interrupt (ADR 0003 §10.5): details/labels keyed by slot."""
     t = u.get("item_type")
     keys = ["item_type"] + required(t) + [f for f in nice(t) if _filled(u, f)]
-    details = {f: (u.get(f) if f != "year" or u.get("year") else u.get("age_months")) for f in keys}
+    details = {f: u.get(f) for f in keys}
+    if "year" in details and not u.get("year") and u.get("age_months"):   # an age, not a year (#233 review)
+        import datetime
+        details["year"] = datetime.date.today().year - round(int(u["age_months"]) / 12)
     return {"type": "details_summary", "item_type": t, "details": details,
             "labels": {f: LABELS.get(f, f) for f in keys}, "required": ["item_type"] + required(t),
             "nice_to_have": [f for f in nice(t) if not _filled(u, f)], "missing": missing_required(u),

@@ -542,7 +542,7 @@ def make_clarify_node(agent: Agent):
         helped = [f for f in (state.get("help_fields") or []) if f in ask]
         if helped:   # §10.4 help mode: chips + where to look + photo, never a skip
             ui["help"] = {"fields": helped, "chips": {f: AC.choices_for(f, u) for f in helped},
-                          "tips": AC.help_for(helped), "photo": True}
+                          "tips": AC.help_tips(helped), "photo": True}
         ev = interrupt({"node": "clarify", "reply": _prefix(state, reply), "ui": ui, "actions": []})
         upd = _flag_update(state, ev)
         if upd:

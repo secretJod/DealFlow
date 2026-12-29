@@ -74,6 +74,11 @@ ITEM_TYPE_OF_CATEGORY = {"Mobiles": "mobile", "Electronics": "electronics", "Fur
 def normalize(u: dict) -> dict:
     """Fill the ADR 0003 §10 slot names from what was understood (never invents a value)."""
     u = dict(u)
+    for k in ("brand", "model"):              # "maruti" / "swift" from the LLM -> "Maruti" / "Swift"
+        v = u.get(k)
+        if isinstance(v, str) and v and v == v.lower():
+            u[k] = v.upper() if v in ("tvs", "hp", "lg", "mg", "ktm") else ("iPhone" + v[6:] if v.startswith("iphone")
+                                                                             else v.title())
     if not u.get("item_type") and u.get("category"):
         if u["category"] == "Vehicles":
             vt = vehicle_type_of(" ".join(str(u.get(k) or "") for k in ("model", "variant")), u.get("brand"))
