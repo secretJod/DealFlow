@@ -291,3 +291,67 @@ Architect: this design, review of every PR. Backend: `ai_service/seller/web.py` 
 * clarify: `ui:{type:"clarify", ack, fields, choices}`. `choices` may be `{}`, in which case the UI shows the text box only.
 * Events: `{type:"answer", text}` for answers and corrections. `{type:"skip"}` = "don't know" for **all fields asked in this turn** (they become `unknown`, never asked again). `{type:"skip", field:"km"}` marks only that field.
 * **No estimate:** when nothing usable was found, `low/suggested/high` are `null` and `confidence` is `"none"`, with `missing[]` saying exactly what's absent. The UI shows "I couldn't find enough prices to suggest one yet" plus `missing`, never ₹0.
+
+## 10. Amendment 2026-12-29: required details per item type, collected before any research
+
+The client requires every price-critical detail to be known and confirmed before `kb_lookup`. The schema below replaces the coarse `CRITICAL` table in `clarify.py`. Its code form is `ai_service/seller/agent/slots.py`, and that file is the single source of truth.
+
+### 10.1 `item_type` (new slot, decided first)
+`category` is too coarse. "Vehicles" covers both a Honda Shine and a Honda City, and that is the root of the bike→car P0. `understand` now sets `item_type` ∈ `bike | scooter | car | mobile | electronics | furniture | other`:
+- **From the model:** a known model decides it (Shine → bike, Activa → scooter, City → car).
+- **From the seller's words:** bike/motorcycle → bike, scooty/scooter → scooter, car/gaadi+4-wheeler → car.
+- **From the brand:** only when the brand makes a single type (Royal Enfield → bike). For a mixed brand (Honda, Suzuki, Hyundai two-wheeler vs car), `item_type` is a required question with the chips Bike / Scooter / Car.
+- **Model table:** BRANDS gets per-model types: `"honda": {"Shine": "bike", "Activa": "scooter", "City": "car", ...}`.
+
+### 10.2 Slots
+| item_type | REQUIRED (gate) | NICE-TO-HAVE (asked after required, max 1 turn, skippable) |
+|---|---|---|
+| bike | brand, model, year\|age, km, condition, city | variant/cc, owners, papers (RC), insurance |
+| scooter | brand, model, year\|age, km, condition, city | variant/cc, owners, papers (RC), insurance |
+| car | brand, model, year, fuel, transmission, km, condition, city | variant, owners, insurance, accident_history |
+| mobile | brand, model, storage, age, condition, has_bill_box | — |
+| electronics | brand, model, age, condition, working | — |
+| furniture / other | what (item name), material_or_size, age, condition, city | — |
+
+Rules for the table:
+- **year|age:** either one fills the slot. Age is turned into a year with the current date.
+- **Values:** condition ∈ new / like_new / good / fair / poor. fuel ∈ petrol / diesel / cng / electric / hybrid. transmission ∈ manual / automatic. working ∈ yes / partly / no. has_bill_box ∈ both / bill / box / none. owners is an int; papers / insurance / accident_history are yes / no.
+
+### 10.3 Gate (supersedes §9's stop rule for research)
+- **When research may start:** `kb_lookup` (and therefore web research and any price) runs only when every REQUIRED slot is filled AND the seller has confirmed the summary card (§10.5).
+  - The §9 limits still apply to the conversation: 4 turns, a stop phrase, and at most 2 questions per turn.
+  - If the limits are reached with required slots still open, the agent keeps asking only the open required slots and says why: "I need the model to find a real price".
+  - Price research is never started early.
+- **Questions per turn:** at most 2, in table order, with chips. The LLM only phrases the turn (unchanged).
+- **Corrections** still win (§9). A correction to a required slot after confirmation re-opens the card. It does not re-run research by itself.
+
+### 10.4 "I don't know" never skips a required slot
+A required slot cannot be marked unknown. "pata nahi" switches that slot into help mode, `ui.type = "clarify"` with `help` set:
+- **model:** chips of the 4-6 most popular models for brand+item_type. A hint: "it's written on the side panel / RC / bill". The option `upload_photo`.
+- **year:** "check the RC (registration date) or the insurance paper". Chips of the last 8 years plus "older".
+- **km:** "check the odometer on the dashboard". Chips with ranges (<10k, 10-25k, 25-50k, 50k+); a range fills km with its midpoint and sets km_approx=true.
+- **storage:** "Settings → About phone". Chips 64/128/256/512 GB.
+- **age:** chips <1y, 1-2y, 2-3y, 3-5y, 5y+.
+- **Other slots:** the slot's own chips plus "describe it in your words".
+
+NICE-TO-HAVE slots keep the §9 semantics: "don't know" or skip marks them unknown. A `{type:"skip"}` event cannot skip a required slot; the server ignores it for required fields and re-asks with help.
+
+### 10.5 Summary card (confirm before research): interrupt node `confirm_details`
+Once all REQUIRED slots are filled, the agent returns this ui with the text "Here's what I have. Is this right?":
+```json
+{"type": "details_summary", "item_type": "bike",
+ "details": {"item_type": "bike", "brand": "Honda", "model": "Shine", "year": 2024, "km": 18000, "condition": "good", "city": "Mumbai"},
+ "labels": {"brand": "Brand", "...": "..."}, "required": ["item_type", "brand", "..."],
+ "nice_to_have": ["owners", "insurance"], "missing": [], "options": ["confirm", "edit"]}
+```
+- **Events:** `{type:"confirm_details"}` goes to kb_lookup. `{type:"edit_understood", fields:{...}}` (the existing event) updates the slots: if a required slot is now empty, the agent goes back to clarify; otherwise it shows the card again.
+- **Help mode:** clarify in help mode adds `ui.help = {chips:[...], tips:[...], photo:true}`. A chip sends `{type:"answer", text}`. A photo goes through the existing image upload. The required-field button "Help me find it" sends `{type:"answer", text:"I don't know"}`; there is no skip for required slots.
+- **Slot keys (fixed):** item_type, brand, model, year, age_months, km, condition, city, fuel, transmission, storage, has_bill_box, working, what, material_or_size, variant, owners, papers, insurance, accident_history.
+- **Same flow as §8.7:** this card replaces "Here's what I understood". `understood` stays a top-level key.
+
+### 10.6 Research must use the details
+- **Queries:** every query includes item_type + brand + model + year (vehicles) or storage (mobiles). Example: "Honda Shine 2023 used bike Mumbai price". item_type words: bike → "bike", scooter → "scooter", car → "car".
+- **Result filter:** before price extraction, drop pages/rows whose title or URL names a different model, or a different item_type. A "car" page for a bike: "Honda City" when the model is Shine. Mobiles: also drop a different storage.
+- **KB:** `kb_lookup` filters on item_type and model too.
+- **Reporting:** dropped counts go to `usage.dropped_mismatch`.
+- **Test cases (QA):** bike with no model given (help chips → pick → card → confirm → research); car (fuel + transmission asked); mobile (storage + bill/box); furniture (material/size, no model asked); "Honda" alone asks Bike/Scooter/Car; a "Honda City" page is never used for a Shine.
