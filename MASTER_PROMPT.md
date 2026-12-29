@@ -92,3 +92,6 @@ The seller describes the item in one free-text message (e.g. "my bike honda 2 ye
 
 ## Change: Help me sell collects proper details before pricing (set 2026-12-29)
 The seller agent must collect the required details for the item type (e.g. bike: brand, model, year, km, condition, city; car adds fuel and transmission; mobile: model, storage, bill/box) before any price research. "I don't know" gets help identifying the item, never a skip. The seller confirms a summary of the details, then research runs using them. Bikes and cars are never mixed.
+
+## Change: LangSmith tracing for AI agents (set 2026-12-29)
+All LangGraph agents are traced in LangSmith (projects dealflow-dev and dealflow-prod) for debugging. The API key lives only in secrets. Tracking issue #234.
