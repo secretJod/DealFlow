@@ -434,12 +434,15 @@ function StepInput({ ui, node, input, setInput, onChoice, onAnswer, onPhoto, onC
 function HelpIdentify({ help, onAnswer, onPhoto }) {
   return (
     <div className="space-y-2 rounded-lg border border-border bg-surface-2 p-3 text-sm" data-help>
-      {help.chips?.length > 0 && (
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Popular models">
-          {help.chips.map((c) => <Button key={c} size="sm" variant="secondary" onClick={() => onAnswer(String(c))}>{c}</Button>)}
+      {/* chips: [..] or {field: [..]} (Backend #233) */}
+      {Object.entries(Array.isArray(help.chips) ? { model: help.chips } : help.chips || {}).filter(([, cs]) => cs?.length).map(([f, cs]) => (
+        <div key={f} className="flex flex-wrap gap-2" role="group" aria-label={f === "model" ? "Popular models" : `Choose ${f}`}>
+          {cs.map((c) => <Button key={c} size="sm" variant="secondary" onClick={() => onAnswer(String(c))}>{c}</Button>)}
         </div>
-      )}
-      {help.tips?.length > 0 && <ul className="list-disc pl-5 text-muted">{help.tips.map((t) => <li key={t}>{t}</li>)}</ul>}
+      ))}
+      {Array.isArray(help.tips)
+        ? help.tips.length > 0 && <ul className="list-disc pl-5 text-muted">{help.tips.map((t) => <li key={t}>{t}</li>)}</ul>
+        : null /* a string tip is the same text as the reply bubble (Backend #233): don't repeat it */}
       {help.photo && (
         <label className="flex cursor-pointer items-center gap-2 text-brand-600 hover:underline">
           <Icon name="image" size={16} /> Upload a photo and I&apos;ll try to identify it
@@ -450,6 +453,7 @@ function HelpIdentify({ help, onAnswer, onPhoto }) {
   );
 }
 
+const cap = (t) => String(t).charAt(0).toUpperCase() + String(t).slice(1);
 const showValue = (v) => (Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "Yes" : "No") : v == null ? "" : String(v));
 /** Collected details before any research: the seller confirms or edits (ADR 0003 §10.5). Labels come from the server. */
 function DetailsSummary({ ui, onConfirm, onSave }) {
@@ -472,7 +476,7 @@ function DetailsSummary({ ui, onConfirm, onSave }) {
   return (
     <div className="rounded-2xl border border-brand-200 bg-surface p-4 shadow-card dark:border-brand-800" aria-label="Your item details" data-details-summary>
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="font-semibold">Check your details{ui.item_type ? ` (${label(ui.item_type)})` : ""}</h3>
+        <h3 className="font-semibold">Check your details{ui.item_type ? ` (${cap(labels[ui.item_type] || ui.item_type)})` : ""}</h3>
         {!editing && <Button size="sm" variant="ghost" onClick={() => setEditing(true)}><Icon name="edit" size={14} /> Edit</Button>}
       </div>
       <p className="mb-3 text-xs text-muted">I'll research the price using exactly these details.</p>
@@ -495,7 +499,7 @@ function DetailsSummary({ ui, onConfirm, onSave }) {
             {keys.filter((k) => showValue(details[k]) || missing.has(k)).map((k) => (
               <div key={k} className="contents" data-detail={k}>
                 <dt className="text-muted">{label(k)}</dt>
-                <dd className={missing.has(k) ? "text-danger" : ""}>{showValue(details[k]) || "Still needed"}</dd>
+                <dd className={missing.has(k) ? "text-danger" : ""}>{(k === "condition" ? conditionLabel(details[k]) : showValue(details[k])) || "Still needed"}</dd>
               </div>
             ))}
           </dl>
