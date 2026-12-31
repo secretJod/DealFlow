@@ -1,0 +1,282 @@
+{
+  "_doc": "Labelled intent set for ai_service/router.py (#router-eval). Reused by QA's eval suite (#26). intent: product_search | selling_help | policy_search | null (small talk / out of scope). These phrases are NOT copied from the router utterances, so the score measures generalisation. Holdout v1 (32 phrases) was merged in after it was used to fix router cue gaps.",
+  "target_accuracy": 0.9,
+  "examples": [
+    {
+      "text": "Show me iPhones under 50000",
+      "intent": "product_search"
+    },
+    {
+      "text": "do you have any road bikes?",
+      "intent": "product_search"
+    },
+    {
+      "text": "I'm looking for a used PS5",
+      "intent": "product_search"
+    },
+    {
+      "text": "any sofas available in Pune",
+      "intent": "product_search"
+    },
+    {
+      "text": "find me a cheap laptop for college",
+      "intent": "product_search"
+    },
+    {
+      "text": "is the Samsung TV still available?",
+      "intent": "product_search"
+    },
+    {
+      "text": "list all electronics",
+      "intent": "product_search"
+    },
+    {
+      "text": "I need a study table",
+      "intent": "product_search"
+    },
+    {
+      "text": "what cameras are for sale right now",
+      "intent": "product_search"
+    },
+    {
+      "text": "show me something for my kitchen",
+      "intent": "product_search"
+    },
+    {
+      "text": "can I buy a guitar here",
+      "intent": "product_search"
+    },
+    {
+      "text": "got any gaming chairs below 5k?",
+      "intent": "product_search"
+    },
+    {
+      "text": "Do you sell headphones?",
+      "intent": "product_search"
+    },
+    {
+      "text": "I want a second hand scooter in Mumbai",
+      "intent": "product_search"
+    },
+    {
+      "text": "sell my macbook",
+      "intent": "selling_help"
+    },
+    {
+      "text": "how much can I get for my old iPhone 11?",
+      "intent": "selling_help"
+    },
+    {
+      "text": "what price should I ask for my bicycle",
+      "intent": "selling_help"
+    },
+    {
+      "text": "I want to list my sofa, what should I charge?",
+      "intent": "selling_help"
+    },
+    {
+      "text": "what's my used Royal Enfield worth",
+      "intent": "selling_help"
+    },
+    {
+      "text": "help me price my camera before I post it",
+      "intent": "selling_help"
+    },
+    {
+      "text": "is 20000 a fair price for my 2 year old laptop",
+      "intent": "selling_help"
+    },
+    {
+      "text": "I'm getting rid of my fridge, how much should I sell it for",
+      "intent": "selling_help"
+    },
+    {
+      "text": "estimate the resale value of my phone",
+      "intent": "selling_help"
+    },
+    {
+      "text": "how do I sell my old books on DealFlow",
+      "intent": "selling_help"
+    },
+    {
+      "text": "pricing advice for selling a dining table",
+      "intent": "selling_help"
+    },
+    {
+      "text": "how do returns work?",
+      "intent": "policy_search"
+    },
+    {
+      "text": "when will my order arrive",
+      "intent": "policy_search"
+    },
+    {
+      "text": "can I get my money back if the item is broken",
+      "intent": "policy_search"
+    },
+    {
+      "text": "what are the delivery charges",
+      "intent": "policy_search"
+    },
+    {
+      "text": "how do I reach customer care",
+      "intent": "policy_search"
+    },
+    {
+      "text": "is there a warranty on purchases",
+      "intent": "policy_search"
+    },
+    {
+      "text": "how many days do I have to return something",
+      "intent": "policy_search"
+    },
+    {
+      "text": "do you ship to Bangalore",
+      "intent": "policy_search"
+    },
+    {
+      "text": "hello",
+      "intent": null
+    },
+    {
+      "text": "what's the weather like today",
+      "intent": null
+    },
+    {
+      "text": "tell me a joke",
+      "intent": null
+    },
+    {
+      "text": "who won the cricket match yesterday",
+      "intent": null
+    },
+    {
+      "text": "show me washing machines",
+      "intent": "product_search"
+    },
+    {
+      "text": "do you have a treadmill",
+      "intent": "product_search"
+    },
+    {
+      "text": "I'm hunting for a vintage record player",
+      "intent": "product_search"
+    },
+    {
+      "text": "are there any iPhones near Delhi",
+      "intent": "product_search"
+    },
+    {
+      "text": "need a bed frame urgently",
+      "intent": "product_search"
+    },
+    {
+      "text": "what laptops can I get for 40000",
+      "intent": "product_search"
+    },
+    {
+      "text": "point me to some cheap bookshelves",
+      "intent": "product_search"
+    },
+    {
+      "text": "is anyone selling a drone",
+      "intent": "product_search"
+    },
+    {
+      "text": "I'd like to purchase an air conditioner",
+      "intent": "product_search"
+    },
+    {
+      "text": "which phones do you have under 20k",
+      "intent": "product_search"
+    },
+    {
+      "text": "buy a cricket bat",
+      "intent": "product_search"
+    },
+    {
+      "text": "looking to buy a dslr",
+      "intent": "product_search"
+    },
+    {
+      "text": "selling my xbox, what's a good price",
+      "intent": "selling_help"
+    },
+    {
+      "text": "how much would my 2019 macbook pro fetch",
+      "intent": "selling_help"
+    },
+    {
+      "text": "I want to put my bike up for sale",
+      "intent": "selling_help"
+    },
+    {
+      "text": "what can I list my old monitor for",
+      "intent": "selling_help"
+    },
+    {
+      "text": "my phone has a cracked screen, how much is it worth now",
+      "intent": "selling_help"
+    },
+    {
+      "text": "value of a used wooden wardrobe",
+      "intent": "selling_help"
+    },
+    {
+      "text": "how should I price my second hand textbooks",
+      "intent": "selling_help"
+    },
+    {
+      "text": "I wanna sell my headphones",
+      "intent": "selling_help"
+    },
+    {
+      "text": "is 5000 too much to ask for my old cycle",
+      "intent": "selling_help"
+    },
+    {
+      "text": "what is the refund process",
+      "intent": "policy_search"
+    },
+    {
+      "text": "my package hasn't arrived yet",
+      "intent": "policy_search"
+    },
+    {
+      "text": "do you charge for shipping",
+      "intent": "policy_search"
+    },
+    {
+      "text": "can I cancel my order",
+      "intent": "policy_search"
+    },
+    {
+      "text": "the item I got is not as described, what now",
+      "intent": "policy_search"
+    },
+    {
+      "text": "support email please",
+      "intent": "policy_search"
+    },
+    {
+      "text": "how long is the return window",
+      "intent": "policy_search"
+    },
+    {
+      "text": "good morning!",
+      "intent": null
+    },
+    {
+      "text": "what is the capital of France",
+      "intent": null
+    },
+    {
+      "text": "write me a poem",
+      "intent": null
+    },
+    {
+      "text": "how are you doing",
+      "intent": null
+    }
+  ]
+}

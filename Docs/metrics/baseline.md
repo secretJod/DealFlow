@@ -19,7 +19,7 @@ Payload: the full inventory, unpaginated (7 objects ≈ 2.4 kB). Latency and siz
 
 | Load | Requests | p50 | p95 | Tokens/request |
 |---|---|---|---|---|
-| 1 VU | 30 (4 fixed prompts, rotating) | **PENDING** | **PENDING** | **PENDING** |
+| 1 VU | 30 (4 fixed prompts, rotating) | not measured yet | not measured yet | not measured yet |
 
 ⏳ **Not measured yet**: this needs a `GROQ_API_KEY` (see "Open item" at the end). The command is ready below. Expect Groq to dominate this number: the request does Django `Listing.objects.all()`, then Flask Semantic Router, then a Groq completion (`GROQ_MODEL`, default `openai/gpt-oss-120b`; the original `llama-3.3-70b` was retired, #45) with the **whole inventory** in the prompt.
 
@@ -94,4 +94,4 @@ docker rm -f dealflow-baseline-pg
 ```
 
 ## Open item
-- [ ] Chat p50/p95 and tokens/request. Blocked on a Groq API key for the measurement run. Tokens/request will be read from Groq's `usage` field (prompt + completion), logged during the k6 chat run.
+- [ ] Chat p50/p95 and tokens/request: **not measured yet** (client decision 2026-12-23: continue without it; the key can be exported in the Docs-Perf pane later). Tokens/request will be read from Groq's `usage` field (prompt + completion), logged during the k6 chat run.

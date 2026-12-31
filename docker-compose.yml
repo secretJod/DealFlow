@@ -1,5 +1,8 @@
-# Local development stack. Usage: docker compose up --build
-# Secrets (GROQ_API_KEY, CLOUDINARY_*) are read from your shell or a root .env file.
+# Local development stack — ONE command:  docker compose up   (or: make up)
+# db (pgvector) -> ai_service -> backend (runs migrations) -> frontend (Vite hot reload)
+# Each service reads its own .env file if present (backend/.env, ai_service/.env, frontend/.env);
+# copy the matching .env.example to start. Values under `environment:` below win over .env files,
+# so DATABASE_URL / service URLs always point at the containers.
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -7,49 +10,77 @@ services:
       POSTGRES_USER: dealflow
       POSTGRES_PASSWORD: dealflow
       POSTGRES_DB: dealflow_db
-    ports: ["${DB_PORT:-5432}:5432"]   # set DB_PORT=5433 if local Postgres already uses 5432
+    ports: ["${DB_PORT:-5432}:5432"]   # DB_PORT=5433 if a local Postgres already uses 5432
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U dealflow -d dealflow_db"]
-      interval: 5s
-      retries: 10
+      interval: 3s
+      retries: 20
 
   ai_service:
-    build: ./ai_service
+    build: ./ai_service                 # lean ONNX/fastembed image, no torch; models baked in
+    command: python app.py              # Flask debug server = auto-reload on code change
+    env_file: [{ path: ./ai_service/.env, required: false }]
     environment:
-      GROQ_API_KEY: ${GROQ_API_KEY:-}
       FLASK_DEBUG: "True"
       PORT: "5001"
+      DJANGO_URL: http://backend:8000
+      SELLER_CHECKPOINT_DB_URL: postgres://dealflow:dealflow@db:5432/dealflow_db
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-local-dev-internal-token}   # one value for both services (root .env/shell), never drifts
     ports: ["5001:5001"]
+    volumes: ["./ai_service:/app"]
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      # liveness: any HTTP answer counts. /health returns 503 without GROQ_API_KEY (by design, #76),
+      # and the stack must still start on a clean clone with no keys.
+      test: ["CMD", "python", "-c", "import urllib.request as u,urllib.error as e\ntry: u.urlopen('http://localhost:5001/health',timeout=3)\nexcept e.HTTPError: pass"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
 
   backend:
     build: ./backend
-    command: sh -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8000"
+    command: sh -c "python manage.py migrate --noinput && python manage.py runserver 0.0.0.0:8000"
+    env_file: [{ path: ./backend/.env, required: false }]
     environment:
       DJANGO_DEBUG: "True"
       DEBUG: "True"
       DATABASE_URL: postgres://dealflow:dealflow@db:5432/dealflow_db
-      FLASK_AI_URL: http://ai_service:5001/chat
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
-      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
-      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
+      FLASK_AI_URL: http://ai_service:5001
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-local-dev-internal-token}   # one value for both services (root .env/shell), never drifts
+      DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1,backend"
     ports: ["8000:8000"]
-    volumes: ["./backend:/app"]
+    volumes: ["./backend:/app"]         # runserver auto-reloads
     depends_on:
       db: { condition: service_healthy }
-      ai_service: { condition: service_started }
+      ai_service: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen(urllib.request.Request('http://localhost:8000/api/health/',headers={'Host':'localhost'}),timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
 
   frontend:
     image: node:20-alpine
     working_dir: /app
-    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0 --port 5173"
+    # npm ci only when package-lock.json changed (stamp kept in the node_modules volume)
+    command: sh -c "cmp -s package-lock.json node_modules/.lock-stamp || (npm ci && cp package-lock.json node_modules/.lock-stamp); exec npm run dev -- --host 0.0.0.0 --port 5173"
+    env_file: [{ path: ./frontend/.env, required: false }]
     environment:
       VITE_API_URL: http://localhost:8000
-      VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
+      CHOKIDAR_USEPOLLING: "true"       # reliable hot reload on Docker Desktop bind mounts
     ports: ["5173:5173"]
     volumes: ["./frontend:/app", "frontend_node_modules:/app/node_modules"]
-    depends_on: [backend]
+    depends_on:
+      backend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5173/"]
+      interval: 3s
+      retries: 100
+      start_period: 10s
 
 volumes:
   pgdata:

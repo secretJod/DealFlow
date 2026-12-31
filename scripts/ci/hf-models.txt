@@ -1,0 +1,4 @@
+# Models pre-downloaded and cached in CI via fastembed (ONNX, no torch; client RAM requirement).
+# Format: <kind> <fastembed model name>. Changing this file invalidates the CI cache.
+embed  BAAI/bge-small-en-v1.5               # backend listing embeddings (ADR 0001) + ai_service intent router
+rerank Xenova/ms-marco-MiniLM-L-6-v2        # ai_service RAG cross-encoder re-ranker (#62)
