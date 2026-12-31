@@ -62,7 +62,7 @@ The planned 2.0 target architecture (hybrid retrieval, re-ranking, a stateless A
 
 ## 🚀 Run it locally
 
-**Prerequisites:** Docker, Python 3.12 with [uv](https://docs.astral.sh/uv/), Node 20, and a [Groq API key](https://console.groq.com/keys) for the chat.
+**Prerequisites:** Option A needs only **Docker** with Compose **v2.24+** (Docker Desktop on macOS/Windows). Option B also needs Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node 20. API keys are optional: without a [Groq key](https://console.groq.com/keys) the AI replies that it's unavailable, and without Google IDs sign-in is off. Full guide: [`Docs/run-locally.md`](Docs/run-locally.md).
 
 ### Option A: everything in Docker (one command)
 ```bash
@@ -108,7 +108,7 @@ cd frontend
 npm install && npm run dev                  # http://localhost:5173
 ```
 
-### Google Sign-In (needed once the auth PRs merge)
+### Google Sign-In
 Sign-in uses Google only. Create an OAuth **Web** Client ID (steps: [`Docs/auth/google-sign-in.md`](Docs/auth/google-sign-in.md#3-client-setup-google-cloud-one-time-about-10-minutes)), add `http://localhost:5173` as an authorized JavaScript origin, then put the **same** ID in both env files:
 ```bash
 # backend/.env
@@ -116,9 +116,7 @@ GOOGLE_CLIENT_ID=<id>.apps.googleusercontent.com
 # frontend/.env (read at build time, so restart `npm run dev` after changing it)
 VITE_GOOGLE_CLIENT_ID=<id>.apps.googleusercontent.com
 ```
-For Option A, export both before running `docker compose up --build`. The backend tests mock Google, so they run without a real ID.
-
-> A one-command launcher, `scripts/dev.sh` / `make dev`, is in review (#63). This section will switch to it once it merges.
+For Option A, put them in those `.env` files and run `make up` again. Shell exports are **not** read. The backend tests mock Google, so they run without a real ID.
 
 All environment variables are documented in [`Docs/environment.md`](Docs/environment.md).
 

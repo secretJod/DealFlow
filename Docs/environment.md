@@ -28,9 +28,13 @@ When debug is off, secure cookies and `SECURE_PROXY_SSL_HEADER` (Render terminat
 | `PORT` | `5001` | |
 
 ## Local dev quick start
-```bash
-cp backend/.env.example backend/.env      # DJANGO_DEBUG=True already set
-# Django does not auto-load .env — export it in your shell first:
-(cd backend && set -a && source .env && set +a && python manage.py runserver)
-cp ai_service/.env.example ai_service/.env
-```
+**One command (Docker):** `make up` from the repo root. Each service reads its own `.env` if it exists, and shell exports are **not** read:
+
+| File | Put here |
+|---|---|
+| `ai_service/.env` | `GROQ_API_KEY`, `TAVILY_API_KEY`, `SEARCH_PROVIDER` |
+| `backend/.env` | `GOOGLE_CLIENT_ID`, `CLOUDINARY_*` (`INTERNAL_API_TOKEN` is set by compose; override it in a root `.env`) |
+| `frontend/.env` | `VITE_GOOGLE_CLIENT_ID` |
+
+docker-compose's `environment:` sets `DATABASE_URL` and the service URLs, overriding the `.env` files. Full guide: [run-locally.md](run-locally.md).
+For running without Docker (DB in Docker, apps native), see README Option B.
