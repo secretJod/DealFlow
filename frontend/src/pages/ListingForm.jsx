@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { createListing, getListing, updateListing, errorMessage, CATEGORIES, CITIES } from "../api/listings";
+import { getListing, errorMessage, CATEGORIES, CITIES } from "../api/listings";
+import { useQueryClient } from "@tanstack/react-query";
+import { useSaveListing } from "../api/queries";
+import { qk } from "../lib/queryClient";
 import { CONDITIONS, conditionLabel, normalizePhone, toConditionValue } from "../api/seller";
 import { mediaUrl } from "../api/client";
 import { useAuth } from "../context/AuthContext";
@@ -51,21 +54,25 @@ function ListingForm() {
   const [load, setLoad] = useState(isEdit ? "loading" : "ready");
   const [dragOver, setDragOver] = useState(false);
   const fileRef = useRef(null);
+  const qc = useQueryClient();
+  const save = useSaveListing(id);
   const headingRef = useRef(null);
 
   useEffect(() => {
     if (!isEdit) return;
-    const controller = new AbortController();
-    getListing(id, { signal: controller.signal })
+    let cancelled = false;
+    // Shares the cache with the detail page: opening Edit from a listing needs no new request.
+    qc.fetchQuery({ queryKey: qk.listing(id), queryFn: ({ signal }) => getListing(id, { signal }) })
       .then((l) => {
+        if (cancelled) return;
         if (username && l.owner && l.owner !== username) return setLoad("forbidden");
         setValues({ ...EMPTY, title: l.title || "", category: l.category || "", condition: toConditionValue(l.condition), description: l.description || "", price: String(Number(l.price) || ""), location: l.location || "", contact_consent: Boolean(l.has_phone), has_existing_phone: Boolean(l.has_phone) });
         setPreview(l.image_url || l.image ? mediaUrl(l.image_url || l.image) : "");
         setLoad("ready");
       })
-      .catch((err) => err.name !== "CanceledError" && setLoad("error"));
-    return () => controller.abort();
-  }, [id, isEdit, username]);
+      .catch((err) => !cancelled && err.name !== "CanceledError" && setLoad("error"));
+    return () => { cancelled = true; };
+  }, [id, isEdit, username, qc]);
 
   // Revoke object URLs we created.
   useEffect(() => () => preview.startsWith("blob:") && URL.revokeObjectURL(preview), [preview]);
@@ -116,7 +123,7 @@ function ListingForm() {
       ...(image ? { image } : {}),
     };
     try {
-      const saved = isEdit ? await updateListing(id, fields) : await createListing(fields);
+      const saved = await save.mutateAsync(fields);
       toast.success(isEdit ? "Your changes are saved." : "Your listing is live!");
       navigate(`/listings/${saved?.id ?? id}`, { replace: true });
     } catch (err) {

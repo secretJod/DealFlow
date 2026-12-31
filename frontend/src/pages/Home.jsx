@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { searchListings, CATEGORIES, CITIES, errorMessage } from "../api/listings";
+import { CATEGORIES, CITIES, errorMessage } from "../api/listings";
+import { useSearchListings } from "../api/queries";
 import ListingCard, { ListingCardSkeleton } from "../components/ListingCard";
 import { Button, EmptyState, Icon, Input, Select } from "../components/ui";
 import { cn } from "../lib/cn";
@@ -18,8 +19,6 @@ function Home() {
   };
   const filterKey = JSON.stringify(filters);
   const [query, setQuery] = useState(filters.q);
-  const [state, setState] = useState({ status: "loading", items: [], error: "" });
-  const [reloadKey, setReloadKey] = useState(0);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const resultsRef = useRef(null);
 
@@ -37,17 +36,10 @@ function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const f = JSON.parse(filterKey);
-    searchListings(f, { signal: controller.signal })
-      .then((items) => setState({ status: "ready", items, error: "" }))
-      .catch((err) => {
-        if (err.name === "CanceledError") return;
-        setState({ status: "error", items: [], error: errorMessage(err, "We couldn't load listings.") });
-      });
-    return () => controller.abort();
-  }, [filterKey, reloadKey]);
+  const search = useSearchListings(JSON.parse(filterKey));
+  const state = search.isError
+    ? { status: "error", items: [], error: errorMessage(search.error, "We couldn't load listings.") }
+    : search.data ? { status: "ready", items: search.data, error: "" } : { status: "loading", items: [], error: "" };
 
   const isFiltered = Object.values(filters).some(Boolean);
   const activeCount = [filters.category, filters.max_price, filters.city].filter(Boolean).length;
@@ -160,7 +152,7 @@ function Home() {
                 icon="alert"
                 title="Something went wrong"
                 description={state.error}
-                action={<Button onClick={() => { setState((s) => ({ ...s, status: "loading" })); setReloadKey((k) => k + 1); }}>Try again</Button>}
+                action={<Button onClick={() => search.refetch()}>Try again</Button>}
               />
             )}
             {state.status === "ready" && state.items.length === 0 && (
