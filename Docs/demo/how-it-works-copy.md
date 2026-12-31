@@ -1,6 +1,6 @@
 # /how-it-works: page copy (for Frontend)
 
-Source of truth for the text on the public "How it works" page (#240). Every claim matches release/1.0 and the README demo section. Don't add numbers (speed, accuracy, user counts): none have been measured for public claims.
+Source of truth for the text on the public "How it works" page (#239). Every claim matches release/1.0 and the README demo section. Per Architect (#239), don't claim: measured latency or speed numbers (only targets exist), "searches all of OLX" (the web search goes through Tavily), or distance-based ranking (same city only for now, #209).
 
 ## Header link
 **How it works**
@@ -23,29 +23,31 @@ See how it works →
 
 ## Diagram section
 **H2:** One supervisor, specialised agents
-**Intro:** A supervisor routes each message to the right agent. Every agent does one job and hands off to the next.
+**Intro:** For selling and buying, a supervisor sends each step to the right specialised agent. A moderation check runs first on every message.
 
 Diagram labels (Architect to confirm against the code):
-- **Supervisor**
-- **Seller agent:** Understand → Clarify → Market lookup → Web research → Price → Write ad → Publish
+- **Supervisor** (moderation runs first)
+- **Seller agent:** Understand → Confirm details → Market lookup → Web research → Price → Write ad → Publish
 - **Buyer deal agent:** Budget & needs → Search listings → Market price → Rank deals → Refine
 
-**Footnote:** Prices come from our market database first. If there isn't enough recent data, the agent searches the web live and shows its sources. Nothing is published until you click Publish.
+**Footnote:** Prices come from our market database first. If there isn't enough recent data, the agent searches the web live. Every price is shown with clickable sources and dates, and new-item prices are used only as a reference. Market prices are shown for reference and are never listed for sale. Nothing is published until you click Publish.
+
+(Help chat is a separate assistant, not part of the supervisor. Draw it outside the supervisor box, or leave it out of the diagram.)
 
 ## Cards
 ### 1. Sell with AI
 **Image:** `seller-price-with-sources.png` (alt: "AI price proposal with reasons and source links")
-**Text:** Describe your item in your own words. The agent asks a few key questions, checks real market prices, and suggests a price with reasons and clickable sources. It then writes the ad for you, and you publish when you're ready.
+**Text:** Describe your item in your own words. The agent first confirms your item's details, then checks real market prices and suggests a price with reasons and clickable, dated sources. It then writes the ad for you, and you publish when you're ready.
 **CTA:** Sell with AI → (opens the assistant in "Help me sell (AI)" mode)
 
 ### 2. Buy with AI
 **Image:** `buyer-deals.png` (alt: "Ranked deal cards within the buyer's budget")
-**Text:** Tell us your budget and what you need. The deal agent finds listings on DealFlow, compares them with market prices, ranks the best deals and explains each pick. Refine with one tap, for example "Cheaper" or "Only Mumbai".
+**Text:** Tell us your budget and what you need. The deal agent finds listings on DealFlow, compares them with market prices (shown only as a reference), ranks the best deals and explains each pick. Refine with one tap, for example "Cheaper" or "Only Mumbai".
 **CTA:** Find deals → (opens the buyer deal agent)
 
 ### 3. Help / ask anything
 **Image:** none in Docs/demo yet. Use `seller-published.png` (alt: "Ad published from the conversation") or an icon; don't fake a chat screenshot.
-**Text:** Not sure where to start? Open the assistant and ask anything about buying, selling or using DealFlow.
+**Text:** Not sure where to start? Open the help assistant, a separate chat from the selling and buying agents, and ask anything about buying, selling or using DealFlow.
 **CTA:** Open assistant → (opens the assistant panel)
 
 ## Footer note
