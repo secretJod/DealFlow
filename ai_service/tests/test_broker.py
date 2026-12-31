@@ -230,3 +230,7 @@ def test_age_shows_as_year_and_tips_are_a_short_list():
     start(gr, 30, "honda bike 2 saal purani, good condition, Mumbai")
     r = step(gr, 30, {"type": "answer", "text": "pata nahi"})
     assert isinstance(r["ui"]["help"]["tips"], list) and r["reply"].count("upload a photo") <= 1
+
+
+def test_help_tips_fit_the_item_type():
+    assert not any("Settings" in t for t in AC.help_tips(["model"], "bike"))

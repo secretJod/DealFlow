@@ -128,13 +128,16 @@ BIKE_MAKES = ["Hero", "Honda", "Bajaj", "TVS", "Royal Enfield", "Yamaha", "Suzuk
 CAR_MAKES = ["Maruti", "Hyundai", "Tata", "Mahindra", "Honda", "Toyota", "Kia"]
 
 
-def help_tips(fields: list[str]) -> list[str]:
-    """ADR §10.5: a list of short where-to-look tips (no repeat of the reply)."""
+def help_tips(fields: list[str], item_type: str | None = None) -> list[str]:
+    """ADR §10.5: a list of short where-to-look tips (no repeat of the reply), only ones that fit the item type."""
+    vehicle = item_type in ("bike", "scooter", "car")
     out = []
     for f in fields:
         for tip in filter(None, [S.HELP.get(f), HELP.get(f)]):
             for t in re.split(r"(?<=[.!?])\s+", tip):
                 t = t.strip().rstrip(".")
+                if vehicle:
+                    t = re.sub(r",? or in Settings.*$", "", t)
                 if t and not re.search(r"pick one|upload a photo|options", t, re.I) and t not in out:
                     out.append(t)
     return out[:4]
