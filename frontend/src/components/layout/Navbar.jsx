@@ -102,6 +102,7 @@ function Navbar({ onOpenAssistant }) {
         <Logo />
         <div className="ml-6 hidden items-center gap-1 md:flex">
           <NavLink to="/" end className={navLink}>Browse</NavLink>
+          <NavLink to="/how-it-works" className={navLink}>How it works</NavLink>
           {isAuthenticated && <NavLink to="/profile" className={navLink}>My listings</NavLink>}
         </div>
 
@@ -157,6 +158,7 @@ function MobileMenu({ isAuthenticated, onOpenAssistant }) {
   return (
     <div id="mobile-menu" className="border-t border-border bg-surface px-4 pb-4 pt-2 md:hidden animate-fade-in">
       <Link to="/" className={item}><Icon name="search" size={18} /> Browse</Link>
+      <Link to="/how-it-works" className={item}><Icon name="sparkles" size={18} /> How it works</Link>
       <button type="button" onClick={onOpenAssistant} className={cn(item, "w-full text-left")}>
         <Icon name="sparkles" size={18} className="text-brand-600 dark:text-brand-400" /> Ask AI assistant
       </button>

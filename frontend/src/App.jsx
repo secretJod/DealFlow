@@ -18,6 +18,7 @@ const ListingForm = lazy(() => import("./pages/ListingForm"));
 const SellStart = lazy(() => import("./pages/SellStart"));
 const BuyChat = lazy(() => import("./pages/BuyChat"));
 const Profile = lazy(() => import("./pages/Profile"));
+const HowItWorks = lazy(() => import("./pages/HowItWorks"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 /** Old /chat links open the assistant panel over the home page. */
@@ -42,6 +43,7 @@ function Shell() {
             <Route path="/sell/form" element={<RequireAuth><ListingForm /></RequireAuth>} />
             <Route path="/buy" element={<RequireAuth><BuyChat /></RequireAuth>} />
             <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
+            <Route path="/how-it-works" element={<HowItWorks />} />
             <Route path="/chat" element={<ChatRedirect />} />
             <Route path="*" element={<NotFound />} />
           </Routes>

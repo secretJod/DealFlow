@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { CATEGORIES, CITIES, errorMessage } from "../api/listings";
 import { useSearchListings } from "../api/queries";
 import ListingCard, { ListingCardSkeleton } from "../components/ListingCard";
@@ -63,7 +63,9 @@ function Home() {
             <h1 className="mt-4 text-4xl font-extrabold tracking-tight text-fg sm:text-5xl">
               Find great deals <span className="text-brand-600 dark:text-brand-400">near you</span>
             </h1>
-            <p className="mt-3 text-lg text-muted">Buy and sell anything locally, from phones to sofas to flats.</p>
+            <p className="mt-3 text-lg text-muted">Buy and sell anything locally, from phones to sofas to flats.{" "}
+              <Link to="/how-it-works" className="font-semibold text-brand-700 underline-offset-2 hover:underline dark:text-brand-300">See how it works →</Link>
+            </p>
           </div>
 
           <form role="search" onSubmit={submitHero} className="mt-8 flex max-w-2xl gap-2 rounded-2xl border border-border bg-surface p-2 shadow-raised">
