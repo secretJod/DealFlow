@@ -122,6 +122,20 @@ jobs:
           } > "$shared/ai.env.new"
           for f in root backend ai; do mv "$shared/$f.env.new" "$shared/$f.env"; done
 
+      - name: Back up the database before migrating (pg_dump, keep 7)
+        run: |
+          set -euo pipefail
+          dir="$PROD_ROOT/apps/dealflow/backups"; mkdir -p "$dir"; umask 077
+          if docker ps --format '{{.Names}}' | grep -qx dealflow-db-1; then
+            f="$dir/dealflow-$(date +%Y%m%d-%H%M%S).sql.gz"
+            docker exec dealflow-db-1 pg_dump -U dealflow dealflow_db | gzip > "$f"
+            [ -s "$f" ] || { echo "::error::backup is empty: not deploying"; exit 1; }
+            echo "backup: $(basename "$f") ($(du -h "$f" | cut -f1))"
+            ls -1t "$dir"/dealflow-*.sql.gz | tail -n +8 | xargs -r rm -f
+          else
+            echo "first deploy: no database yet, nothing to back up"
+          fi
+
       - name: Release (build, start, health check, auto-rollback)
         env:
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
