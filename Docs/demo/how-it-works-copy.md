@@ -25,10 +25,10 @@ See how it works →
 **H2:** One supervisor, specialised agents
 **Intro:** For selling and buying, a supervisor sends each step to the right specialised agent. A moderation check runs first on every message.
 
-Diagram labels (Architect to confirm against the code):
+Diagram labels (approved by Architect, #241):
 - **Supervisor** (moderation runs first)
-- **Seller agent:** Understand → Confirm details → Market lookup → Web research → Price → Write ad → Publish
-- **Buyer deal agent:** Budget & needs → Search listings → Market price → Rank deals → Refine
+- **Seller agent:** Understand → Ask required details → Confirm details → Market lookup → Web research (only if needed) → Price → Write ad → Preview → Publish
+- **Buyer deal agent:** Budget & needs → Search listings → Market price (reference only) → Rank deals → Refine (draw as a loop arrow back to Budget & needs)
 
 **Footnote:** Prices come from our market database first. If there isn't enough recent data, the agent searches the web live. Every price is shown with clickable sources and dates, and new-item prices are used only as a reference. Market prices are shown for reference and are never listed for sale. Nothing is published until you click Publish.
 
