@@ -1,6 +1,8 @@
 from semantic_router import Route
 from semantic_router.routers import SemanticRouter
-from semantic_router.encoders import HuggingFaceEncoder
+import os
+
+from semantic_router.encoders import FastEmbedEncoder
 from semantic_router.index import LocalIndex
 
 # Define the "Buying" intent (Talks to Django Inventory)
@@ -41,7 +43,13 @@ policy_route = Route(
 )
 
 # Initialize the Brain
-encoder = HuggingFaceEncoder()
+# ONNX (fastembed) instead of torch (#137): same MiniLM model as the old HuggingFaceEncoder default,
+# so route scores don't change, at a fraction of the RAM and image size. The production image
+# bakes the model in (FASTEMBED_CACHE_PATH); set ROUTER_ENCODER_MODEL to switch models.
+encoder = FastEmbedEncoder(
+    name=os.getenv("ROUTER_ENCODER_MODEL", "sentence-transformers/all-MiniLM-L6-v2"),
+    cache_dir=os.getenv("FASTEMBED_CACHE_PATH") or None,
+)
 idx = LocalIndex()
 routes = [product_route, sell_route, policy_route]  
 rl = SemanticRouter(encoder=encoder, routes=routes,index=idx,auto_sync="local")

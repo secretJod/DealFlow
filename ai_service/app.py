@@ -79,6 +79,9 @@ def chat():
         print(f"❌ ERROR: {str(e)}")
         return jsonify({"reply": "I'm having a brain freeze!", "error": str(e)}), 500
 
+from health import bp as health_bp  # noqa: E402  (issue #76)
+app.register_blueprint(health_bp)
+
 if __name__ == "__main__":
     # Using 0.0.0.0 makes it listen on all local addresses
     app.run(
