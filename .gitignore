@@ -25,3 +25,4 @@ media/
 deploy/.env.production
 deploy/backend.env
 deploy/ai.env
+.devcontainer/.test-password
