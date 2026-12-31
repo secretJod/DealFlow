@@ -116,6 +116,33 @@ services:
     networks: [data, app]
     logging: *logging
 
+  # ------------------------------------------------------------------ weekly jobs (ADR 0005)
+  # ingest_market_prices --refresh --max-credits 300, at most once per 7 days (stamp in data dir,
+  # so redeploys don't re-run it). Idle it is a sleeping shell (~1 MiB); the limit covers a run
+  # (Django + bge embeddings). Credits come from the shared SEARCH_MONTHLY_LIMIT counter.
+  scheduler:
+    image: "dealflow-backend:${GIT_SHA:?GIT_SHA must be set}"
+    restart: unless-stopped
+    mem_limit: 384m
+    cpus: 0.5
+    command: ["sh", "/opt/deploy/scheduler.sh"]
+    env_file: [deploy/backend.env]
+    environment:
+      DJANGO_DEBUG: "False"
+      DATABASE_URL: "postgres://dealflow:${POSTGRES_PASSWORD}@db:5432/dealflow_db"
+      DJANGO_ALLOWED_HOSTS: "${ALLOWED_HOSTS},127.0.0.1,localhost"
+      CORS_ALLOWED_ORIGINS: "${PUBLIC_ORIGIN}"
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN}"
+      FLASK_AI_URL: http://ai_service:5001/chat
+      MARKET_REFRESH_MAX_CREDITS: "300"
+    volumes:
+      - ./deploy/scheduler.sh:/opt/deploy/scheduler.sh:ro
+      - ${DF_DATA_DIR}/scheduler:/state
+    depends_on:
+      backend: { condition: service_healthy }
+    networks: [app, data]
+    logging: *logging
+
   # ------------------------------------------------------------------ AI service (Flask, gunicorn, ONNX)
   ai_service:
     image: "dealflow-ai:${GIT_SHA:?GIT_SHA must be set}"
