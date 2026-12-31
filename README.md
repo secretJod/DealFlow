@@ -83,6 +83,7 @@ The admin test user is `qa` at `/admin/`. Its password is the `DEALFLOW_TEST_PAS
 Keys (`GROQ_API_KEY`, `TAVILY_API_KEY`, `GOOGLE_CLIENT_ID`, `DEALFLOW_TEST_PASSWORD`) are **Codespaces repository secrets**. They are never committed. Add them in repo **Settings → Secrets and variables → Codespaces → New repository secret**.
 Google Sign-In: every codespace has its own URL, so add `https://<codespace>-5173.app.github.dev` under Google Cloud → Credentials → your OAuth client → *Authorized JavaScript origins*. Otherwise, use the `qa` admin login.
 Quota: the free personal plan covers 120 core-hours a month, which is about 30 h on 4 cores, plus 15 GB of storage. Set **Default idle timeout = 30 min** at github.com/settings/codespaces, and **stop or delete** codespaces when you're done.
+Details (ports, secrets, test user, Google, quota, logs): [`Docs/codespaces.md`](Docs/codespaces.md).
 
 ### Option B: database in Docker, apps on your machine
 ```bash
